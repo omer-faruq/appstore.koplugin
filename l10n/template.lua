@@ -42,6 +42,8 @@ return {
     ["Check all updates"] = "Check all updates",
     ["Needs update"] = "Needs update",
     ["Linked only"] = "Linked only",
+    ["Hide disabled"] = "Hide disabled",
+    ["Disabled hidden"] = "Disabled hidden",
     ["All plugins"] = "All plugins",
     ["Filter: "] = "Filter: ",
     ["Switch to patch list"] = "Switch to patch list",

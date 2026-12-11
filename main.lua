@@ -55,6 +55,10 @@ local logger = require("logger")
 
 local ALLOW_DELETE_UNLINKED_PLUGINS_KEY = "allow_delete_unlinked_plugins"
 local ALLOW_DELETE_UNLINKED_PATCHES_KEY = "allow_delete_unlinked_patches"
+-- "Hide disabled" on the Installed pages is remembered across restarts (unlike
+-- the one-of-three filter), since it is a lasting preference.
+local HIDE_DISABLED_PLUGINS_KEY = "installed_hide_disabled_plugins"
+local HIDE_DISABLED_PATCHES_KEY = "installed_hide_disabled_patches"
 local IGNORED_RELEASES_KEY = "ignored_releases"
 
 local STALE_WARNING_SECONDS = 7 * 24 * 3600
@@ -776,9 +780,17 @@ function AppStore:buildPatchUpdateItems(summary)
     local entries = {}
     local filter_updates = self.patch_updates_state.filter_only_outdated
     local filter_linked = self.patch_updates_state.filter_only_linked
+    local hide_disabled = AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true
     for idx, patch_item in ipairs(summary.data or {}) do
         local is_linked = patch_item.record and patch_item.record.owner and patch_item.record.repo
-        if ((not filter_updates) or patch_item.needs_update) and ((not filter_linked) or is_linked) then
+        if InstalledRows.passesFilter{
+            only_outdated = filter_updates,
+            only_linked = filter_linked,
+            hide_disabled = hide_disabled,
+            has_update = patch_item.needs_update,
+            linked = is_linked and true or false,
+            disabled = (patch_item.patch.disabled or isPatchDisabled(patch_item.patch.filename)) and true or false,
+        } then
             local patch = patch_item.patch
             local record = patch_item.record
             local remote_entry = patch_item.remote_entry
@@ -1419,6 +1431,7 @@ function AppStore:buildUpdateItems(summary)
     local entries = {}
     local filter_updates = self.updates_state.filter_only_outdated
     local filter_linked = self.updates_state.filter_only_linked
+    local hide_disabled = AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true
 
     -- Star badges for linked plugins, read from the repo cache in one query. A cache
     -- that cannot be read only costs the badges, never the list.
@@ -1445,7 +1458,14 @@ function AppStore:buildUpdateItems(summary)
 
     for idx, item in ipairs(summary.data or {}) do
         local is_linked = item.record and item.record.owner and item.record.repo
-        if ((not filter_updates) or item.has_update) and ((not filter_linked) or is_linked) then
+        if InstalledRows.passesFilter{
+            only_outdated = filter_updates,
+            only_linked = filter_linked,
+            hide_disabled = hide_disabled,
+            has_update = item.has_update,
+            linked = is_linked and true or false,
+            disabled = isPluginDisabled(item.plugin.dirname),
+        } then
             local plugin = item.plugin
             local record = item.record
             local remote = item.remote
@@ -1568,6 +1588,8 @@ function AppStore:buildUpdateBrowserItems(summary)
     else
         current_filter = _("All plugins")
     end
+    current_filter = InstalledRows.filterLabel(current_filter,
+        AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true)
 
     items[#items + 1] = {
         text = _("Filter: ") .. current_filter,
@@ -1623,6 +1645,8 @@ function AppStore:buildPatchUpdateBrowserItems(summary)
     else
         current_filter = _("All patches")
     end
+    current_filter = InstalledRows.filterLabel(current_filter,
+        AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true)
 
     items[#items + 1] = {
         text = _("Filter: ") .. current_filter,
@@ -2177,6 +2201,21 @@ function AppStore:showPluginFilterDialog()
         },
         {
             {
+                text = makeCheckbox(AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true) .. _("Hide disabled"),
+                background = Blitbuffer.COLOR_WHITE,
+                callback = function()
+                    UIManager:close(self.plugin_filter_dialog)
+                    AppStoreSettings:saveSetting(HIDE_DISABLED_PLUGINS_KEY, not (AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true))
+                    AppStoreSettings:flush()
+                    self:resetPageAndScroll(self.updates_state, self.updates_menu)
+                    UIManager:nextTick(function()
+                        self:updateUpdatesDialog()
+                    end)
+                end,
+            },
+        },
+        {
+            {
                 text = _("Close"),
                 background = Blitbuffer.COLOR_WHITE,
                 callback = function()
@@ -2272,6 +2311,25 @@ function AppStore:showPatchFilterDialog()
                     self.patch_updates_state.filter_only_outdated = false
                     self.patch_updates_state.filter_only_linked = true
                     -- A new filter changes the matching set, so restart at page 1.
+                    self:resetPageAndScroll(self.patch_updates_state, self.patch_updates_menu)
+                    UIManager:nextTick(function()
+                        if self.patch_updates_menu then
+                            self:updatePatchUpdatesDialog()
+                        else
+                            self:showPatchUpdatesDialog()
+                        end
+                    end)
+                end,
+            },
+        },
+        {
+            {
+                text = makeCheckbox(AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true) .. _("Hide disabled"),
+                background = Blitbuffer.COLOR_WHITE,
+                callback = function()
+                    UIManager:close(self.patch_filter_dialog)
+                    AppStoreSettings:saveSetting(HIDE_DISABLED_PATCHES_KEY, not (AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true))
+                    AppStoreSettings:flush()
                     self:resetPageAndScroll(self.patch_updates_state, self.patch_updates_menu)
                     UIManager:nextTick(function()
                         if self.patch_updates_menu then

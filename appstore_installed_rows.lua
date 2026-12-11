@@ -84,4 +84,21 @@ function Rows.pluginRowText(o)
     return table.concat(lines, "\n")
 end
 
+-- Whether an installed plugin or patch row passes the Installed-page filters.
+-- o: { has_update, linked, disabled, only_outdated, only_linked, hide_disabled }
+function Rows.passesFilter(o)
+    if o.only_outdated and not o.has_update then return false end
+    if o.only_linked and not o.linked then return false end
+    if o.hide_disabled and o.disabled then return false end
+    return true
+end
+
+-- The text after "Filter: ", e.g. "Needs update • Disabled hidden".
+function Rows.filterLabel(base, hide_disabled)
+    if hide_disabled then
+        return base .. SEPARATOR .. _("Disabled hidden")
+    end
+    return base
+end
+
 return Rows

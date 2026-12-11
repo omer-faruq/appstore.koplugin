@@ -72,6 +72,18 @@ check("row long description is cut to DESCRIPTION_MAX",
     select(2, R.pluginRowText{ title = "t", description = ("y"):rep(200), status_line = "S" }:gsub("y", "")),
     R.DESCRIPTION_MAX - 1)
 
+-- Filters: "Hide disabled" combines with the one-of-three filter (All / Needs update / Linked only).
+check("filter none shows disabled", R.passesFilter{ disabled = true }, true)
+check("filter hide disabled drops disabled", R.passesFilter{ disabled = true, hide_disabled = true }, false)
+check("filter hide disabled keeps enabled", R.passesFilter{ disabled = false, hide_disabled = true }, true)
+check("filter outdated drops up to date", R.passesFilter{ only_outdated = true, has_update = false }, false)
+check("filter outdated keeps update", R.passesFilter{ only_outdated = true, has_update = true }, true)
+check("filter linked drops unlinked", R.passesFilter{ only_linked = true, linked = false }, false)
+check("filter outdated + hide disabled drops disabled update",
+    R.passesFilter{ only_outdated = true, has_update = true, disabled = true, hide_disabled = true }, false)
+check("filter label plain", R.filterLabel("All plugins", false), "All plugins")
+check("filter label hidden", R.filterLabel("Needs update", true), "Needs update • Disabled hidden")
+
 if failures > 0 then
     print(string.format("%d check(s) failed", failures))
     os.exit(1)
