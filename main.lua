@@ -5021,16 +5021,22 @@ function AppStoreBrowserDialog:init()
     -- gray fill, white text; focus still inverts it, so D-pad users see both).
     local toolbar_height = 0
     if self.toolbar_buttons and #self.toolbar_buttons > 0 then
-        local group_span = Size.span.horizontal_small or math.floor(Size.span.horizontal_default / 2)
+        -- Grouped buttons sit close together and the groups far apart, so each
+        -- group reads as one switch; grouped buttons also get more room around
+        -- their text. Ungrouped toolbars keep the original look.
+        local in_group_span = math.floor(Size.span.horizontal_default / 2)
+        local between_groups_span = Size.span.horizontal_default * 3
+        local grouped_padding_h = Size.padding.large or Size.padding.default * 2
         local function buildToolbar(button_width)
             local tb = HorizontalGroup:new{}
             local widgets, ids, prev_group = {}, {}, nil
             for i, spec in ipairs(self.toolbar_buttons) do
                 if i > 1 then
-                    local same_group = spec.group ~= nil and spec.group == prev_group
-                    table.insert(tb, HorizontalSpan:new{
-                        width = same_group and group_span or Size.span.horizontal_default,
-                    })
+                    local span = Size.span.horizontal_default
+                    if spec.group ~= nil and prev_group ~= nil then
+                        span = spec.group == prev_group and in_group_span or between_groups_span
+                    end
+                    table.insert(tb, HorizontalSpan:new{ width = span })
                 end
                 prev_group = spec.group
                 -- Bordered, rounded button look (no background fill, so the border
@@ -5039,6 +5045,7 @@ function AppStoreBrowserDialog:init()
                     text = spec.text,
                     radius = Size.radius.button,
                     background = spec.selected and Blitbuffer.COLOR_DARK_GRAY or nil,
+                    padding_h = spec.group ~= nil and grouped_padding_h or nil,
                     width = button_width,
                     callback = spec.callback,
                 }
