@@ -44,6 +44,7 @@ return {
     ["Linked only"] = "Linked only",
     ["Hide disabled"] = "Hide disabled",
     ["Disabled hidden"] = "Disabled hidden",
+    ["(%d disabled hidden)"] = "(%d disabled hidden)",
     ["All plugins"] = "All plugins",
     ["Filter: "] = "Filter: ",
     ["Switch to patch list"] = "Switch to patch list",

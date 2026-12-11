@@ -84,6 +84,10 @@ check("filter outdated + hide disabled drops disabled update",
 check("filter label plain", R.filterLabel("All plugins", false), "All plugins")
 check("filter label hidden", R.filterLabel("Needs update", true), "Needs update • Disabled hidden")
 
+-- An empty list must say when "Hide disabled" is what emptied it.
+check("empty message plain", R.emptyMessage("No plugins need updates.", 0), "No plugins need updates.")
+check("empty message hidden", R.emptyMessage("No plugins need updates.", 2), "No plugins need updates. (2 disabled hidden)")
+
 if failures > 0 then
     print(string.format("%d check(s) failed", failures))
     os.exit(1)

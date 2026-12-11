@@ -101,4 +101,12 @@ function Rows.filterLabel(base, hide_disabled)
     return base
 end
 
+-- The empty-list text, noting how many rows "Hide disabled" removed (if any).
+function Rows.emptyMessage(base, hidden_count)
+    if type(hidden_count) == "number" and hidden_count > 0 then
+        return base .. " " .. string.format(_("(%d disabled hidden)"), hidden_count)
+    end
+    return base
+end
+
 return Rows

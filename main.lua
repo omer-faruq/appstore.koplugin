@@ -781,16 +781,23 @@ function AppStore:buildPatchUpdateItems(summary)
     local filter_updates = self.patch_updates_state.filter_only_outdated
     local filter_linked = self.patch_updates_state.filter_only_linked
     local hide_disabled = AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true
+    local hidden_count = 0
     for idx, patch_item in ipairs(summary.data or {}) do
         local is_linked = patch_item.record and patch_item.record.owner and patch_item.record.repo
-        if InstalledRows.passesFilter{
+        local filter_args = {
             only_outdated = filter_updates,
             only_linked = filter_linked,
-            hide_disabled = hide_disabled,
             has_update = patch_item.needs_update,
             linked = is_linked and true or false,
             disabled = (patch_item.patch.disabled or isPatchDisabled(patch_item.patch.filename)) and true or false,
-        } then
+        }
+        local shown_without_hiding = InstalledRows.passesFilter(filter_args)
+        filter_args.hide_disabled = hide_disabled
+        local shown = InstalledRows.passesFilter(filter_args)
+        if shown_without_hiding and not shown then
+            hidden_count = hidden_count + 1
+        end
+        if shown then
             local patch = patch_item.patch
             local record = patch_item.record
             local remote_entry = patch_item.remote_entry
@@ -830,9 +837,9 @@ function AppStore:buildPatchUpdateItems(summary)
 
     if #entries == 0 then
         if self.patch_updates_state.filter_only_outdated then
-            entries[#entries + 1] = { text = _("No patches need updates."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No patches need updates."), hidden_count), select_enabled = false }
         else
-            entries[#entries + 1] = { text = _("No patches to display."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No patches to display."), hidden_count), select_enabled = false }
         end
     end
 
@@ -1432,6 +1439,7 @@ function AppStore:buildUpdateItems(summary)
     local filter_updates = self.updates_state.filter_only_outdated
     local filter_linked = self.updates_state.filter_only_linked
     local hide_disabled = AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true
+    local hidden_count = 0
 
     -- Star badges for linked plugins, read from the repo cache in one query. A cache
     -- that cannot be read only costs the badges, never the list.
@@ -1458,14 +1466,20 @@ function AppStore:buildUpdateItems(summary)
 
     for idx, item in ipairs(summary.data or {}) do
         local is_linked = item.record and item.record.owner and item.record.repo
-        if InstalledRows.passesFilter{
+        local filter_args = {
             only_outdated = filter_updates,
             only_linked = filter_linked,
-            hide_disabled = hide_disabled,
             has_update = item.has_update,
             linked = is_linked and true or false,
             disabled = isPluginDisabled(item.plugin.dirname),
-        } then
+        }
+        local shown_without_hiding = InstalledRows.passesFilter(filter_args)
+        filter_args.hide_disabled = hide_disabled
+        local shown = InstalledRows.passesFilter(filter_args)
+        if shown_without_hiding and not shown then
+            hidden_count = hidden_count + 1
+        end
+        if shown then
             local plugin = item.plugin
             local record = item.record
             local remote = item.remote
@@ -1564,9 +1578,9 @@ function AppStore:buildUpdateItems(summary)
 
     if #entries == 0 then
         if self.updates_state.filter_only_outdated then
-            entries[#entries + 1] = { text = _("No plugins need updates."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No plugins need updates."), hidden_count), select_enabled = false }
         else
-            entries[#entries + 1] = { text = _("No plugins to display."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No plugins to display."), hidden_count), select_enabled = false }
         end
     end
 
