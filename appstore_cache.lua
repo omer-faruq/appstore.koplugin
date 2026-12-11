@@ -714,6 +714,44 @@ function Cache.countRepos(kind)
     end)
 end
 
+-- Star counts for a few repositories, keyed by lower-cased "owner/repo". The
+-- installed-plugins list asks this for its linked plugins on every rebuild, so it
+-- reads only those rows instead of materialising the whole list with listRepos.
+function Cache.getStarsByFullName(kind, full_names)
+    local stars = {}
+    if type(full_names) ~= "table" or #full_names == 0 then
+        return stars
+    end
+    local names, marks = {}, {}
+    for i, name in ipairs(full_names) do
+        names[i] = string.lower(tostring(name))
+        marks[i] = "?"
+    end
+    return withConnection(function(conn)
+        local stmt = conn:prepare("SELECT full_name, stars FROM repos WHERE kind = ? AND lower(full_name) IN ("
+            .. table.concat(marks, ", ") .. ");")
+        stmt:bind(kind or "plugin", unpack(names))
+        local dataset = stmt:resultset("hi")
+        stmt:close()
+        local headers = dataset and dataset[0]
+        local first_column = headers and dataset[1]
+        if type(first_column) ~= "table" then
+            return stars
+        end
+        for row_index = 1, #first_column do
+            local row = {}
+            for col_index, header in ipairs(headers) do
+                row[header] = dataset[col_index][row_index]
+            end
+            local stars_count = tonumber(row.stars)
+            if row.full_name and stars_count then
+                stars[string.lower(tostring(row.full_name))] = stars_count
+            end
+        end
+        return stars
+    end)
+end
+
 function Cache.getLastFetched(kind)
     kind = kind or "plugin"
     local cached = last_fetched_cache[kind]
