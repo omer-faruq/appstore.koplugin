@@ -101,6 +101,7 @@ local REFRESH_SCHEDULE = {
 local PluginPaths = require("appstore_plugin_paths")
 local InstallHelpers = require("appstore_install_helpers")
 local InstalledRows = require("appstore_installed_rows")
+local Nav = require("appstore_nav")
 local PATCHES_ROOT = DataStorage:getDataDir() .. "/patches"
 
 local AppStore = WidgetContainer:extend{
@@ -1891,18 +1892,7 @@ function AppStore:showUpdatesDialog()
     local entries, total_pages = self:buildUpdateBrowserItems(summary)
     local initial_focus = self.updates_focus_hint
     self.updates_focus_hint = nil
-    -- Compact toolbar, as in the browser: short actions kept out of the list body.
-    local toolbar_buttons = {
-        { id = "list", text = "⮤ " .. _("Plugins"), callback = function()
-            self:closeUpdatesDialog(true)
-            self:showBrowser("plugin")
-        end },
-        { id = "switch", text = "↔ " .. _("Patches"), callback = function()
-            self:closeUpdatesDialog(true)
-            self:showPatchUpdatesDialog()
-        end },
-        { id = "refresh", text = _("Refresh"), callback = function() self:checkAllUpdates() end },
-    }
+    local toolbar_buttons = self:makeNavToolbar("installed", "plugin")
     local dialog = AppStoreBrowserDialog:new{
         title = _("App Store · Installed plugins"),
         items = entries,
@@ -2041,18 +2031,7 @@ function AppStore:showPatchUpdatesDialog()
     local entries, total_pages = self:buildPatchUpdateBrowserItems(summary)
     local initial_focus = self.patch_updates_focus_hint
     self.patch_updates_focus_hint = nil
-    -- Compact toolbar, mirroring the installed-plugins one.
-    local toolbar_buttons = {
-        { id = "list", text = "⮤ " .. _("Patches"), callback = function()
-            self:closePatchUpdatesDialog(true)
-            self:showBrowser("patch")
-        end },
-        { id = "switch", text = "↔ " .. _("Plugins"), callback = function()
-            self:closePatchUpdatesDialog(true)
-            self:showUpdatesDialog()
-        end },
-        { id = "refresh", text = _("Refresh"), callback = function() self:refreshPatchUpdates() end },
-    }
+    local toolbar_buttons = self:makeNavToolbar("installed", "patch")
     local dialog = AppStoreBrowserDialog:new{
         title = _("App Store · Installed patches"),
         items = entries,
@@ -7913,6 +7892,72 @@ function AppStore:browserRefresh(opts)
     end)
 end
 
+-- The navigation bar every App Store page shows (see appstore_nav.lua): the same
+-- buttons in the same places, with the current mode and kind selected. Tapping the
+-- selected button does nothing; Refresh refreshes whatever this page shows.
+function AppStore:makeNavToolbar(mode, kind)
+    kind = kind == "patch" and "patch" or "plugin"
+    local function closeInstalled()
+        if kind == "plugin" then
+            self:closeUpdatesDialog(true)
+        else
+            self:closePatchUpdatesDialog(true)
+        end
+    end
+    local function showInstalled(which)
+        if which == "plugin" then
+            self:showUpdatesDialog()
+        else
+            self:showPatchUpdatesDialog()
+        end
+    end
+    local actions = {
+        browse = function()
+            closeInstalled()
+            self:showBrowser(kind)
+        end,
+        installed = function()
+            self:browserManageInstalled()
+        end,
+        plugin = function()
+            if mode == "browse" then
+                self:browserSwitchTab()
+            else
+                closeInstalled()
+                showInstalled("plugin")
+            end
+        end,
+        patch = function()
+            if mode == "browse" then
+                self:browserSwitchTab()
+            else
+                closeInstalled()
+                showInstalled("patch")
+            end
+        end,
+        refresh = function()
+            if mode == "browse" then
+                self:browserRefresh()
+            elseif kind == "plugin" then
+                self:checkAllUpdates()
+            else
+                self:refreshPatchUpdates()
+            end
+        end,
+    }
+    local buttons = {}
+    for _i, spec in ipairs(Nav.toolbar(mode, kind)) do
+        buttons[#buttons + 1] = {
+            id = spec.id,
+            text = spec.text,
+            group = spec.group,
+            selected = spec.selected,
+            callback = spec.selected and function() end or actions[spec.action],
+        }
+    end
+    return buttons
+end
+
 function AppStore:browserManageInstalled()
     self:ensureBrowserState()
     local kind = self.browser_state.kind or "plugin"
@@ -7979,13 +8024,7 @@ function AppStore:showBrowser(kind)
     -- across this rebuild. Consume it so later rebuilds focus normally.
     local initial_focus = self.browser_focus_hint
     self.browser_focus_hint = nil
-    -- Compact toolbar: short fixed-label actions, kept out of the list body.
-    local other_tab = self.browser_state.kind == "plugin" and _("Patches") or _("Plugins")
-    local toolbar_buttons = {
-        { id = "switch", text = "↔ " .. other_tab, callback = function() self:browserSwitchTab() end },
-        { id = "refresh", text = _("Refresh"), callback = function() self:browserRefresh() end },
-        { id = "manage", text = _("Installed"), callback = function() self:browserManageInstalled() end },
-    }
+    local toolbar_buttons = self:makeNavToolbar("browse", self.browser_state.kind)
     local dialog = AppStoreBrowserDialog:new{
         title = title,
         items = items,
