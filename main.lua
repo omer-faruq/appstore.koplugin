@@ -100,6 +100,7 @@ local REFRESH_SCHEDULE = {
 
 local PluginPaths = require("appstore_plugin_paths")
 local InstallHelpers = require("appstore_install_helpers")
+local InstalledRows = require("appstore_installed_rows")
 local PATCHES_ROOT = DataStorage:getDataDir() .. "/patches"
 
 local AppStore = WidgetContainer:extend{
@@ -921,23 +922,6 @@ local function buildMetaPathCandidates(record)
     return candidates
 end
 
-local function formatRemoteStatus(remote)
-    if not remote then
-        return _("Remote: (not checked)")
-    end
-    if remote.remote_version then
-        local ts = remote.last_checked and formatTimestamp(remote.last_checked)
-        if ts then
-            return string.format(_("Remote: %s (checked %s)"), remote.remote_version, ts)
-        end
-        return string.format(_("Remote: %s"), remote.remote_version)
-    end
-    if remote.error then
-        return _("Remote check failed: ") .. tostring(remote.error)
-    end
-    return _("Remote: (not checked)")
-end
-
 local function firstNonEmpty(...)
     for i = 1, select("#", ...) do
         local value = select(i, ...)
@@ -1193,12 +1177,13 @@ local function listInstalledPlugins()
                     local scan = scanned.by_path[path]
                     if not scan then
                         local meta = loadPluginMeta(root, entry)
-                        -- Not kept: name and version are everything anyone reads out of it,
-                        -- and they are taken here. Holding the parsed table would keep one
-                        -- alive per installed plugin for as long as KOReader runs.
+                        -- Not kept: name, version and description are everything anyone
+                        -- reads out of it, and they are taken here. Holding the parsed table
+                        -- would keep one alive per installed plugin for as long as KOReader runs.
                         scan = {
                             name = getPluginDisplayName(meta, entry),
                             version = meta and meta.version or nil,
+                            description = (meta and type(meta.description) == "string") and meta.description or nil,
                             latest_mtime = getLatestModificationTimestamp(path),
                         }
                         scanned.by_path[path] = scan
@@ -1208,13 +1193,14 @@ local function listInstalledPlugins()
                     -- it into the scan as well so the next rebuild inherits it.
                     --
                     -- The parsed _meta.lua itself is not handed out. Nothing reads it --
-                    -- name and version are taken from it once, here -- and sharing one
+                    -- name, version and description are taken from it once, here -- and sharing one
                     -- parsed table across calls that used to get their own would have bitten
                     -- quietly the day something wrote to it.
                     table.insert(plugins, {
                         dirname = entry,
                         name = scan.name,
                         version = scan.version,
+                        description = scan.description,
                         root = root,
                         path = path,
                         meta_path_hint = entry .. "/_meta.lua",
@@ -1432,6 +1418,30 @@ function AppStore:buildUpdateItems(summary)
     local entries = {}
     local filter_updates = self.updates_state.filter_only_outdated
     local filter_linked = self.updates_state.filter_only_linked
+
+    -- Star badges for linked plugins, read from the repo cache in one query. A cache
+    -- that cannot be read only costs the badges, never the list.
+    local function recordFullName(record)
+        if not (record and record.owner and record.repo) then
+            return nil
+        end
+        return record.repo_full_name or (record.owner .. "/" .. record.repo)
+    end
+    local linked_names = {}
+    for _idx, item in ipairs(summary.data or {}) do
+        local full_name = recordFullName(item.record)
+        if full_name then
+            linked_names[#linked_names + 1] = full_name
+        end
+    end
+    local stars_by_name = {}
+    if #linked_names > 0 and Cache.getStarsByFullName then
+        local ok, result = pcall(Cache.getStarsByFullName, "plugin", linked_names)
+        if ok and type(result) == "table" then
+            stars_by_name = result
+        end
+    end
+
     for idx, item in ipairs(summary.data or {}) do
         local is_linked = item.record and item.record.owner and item.record.repo
         if ((not filter_updates) or item.has_update) and ((not filter_linked) or is_linked) then
@@ -1500,31 +1510,22 @@ function AppStore:buildUpdateItems(summary)
             if update_reason then
                 version_line = version_line .. " (" .. update_reason .. ")"
             end
-            table.insert(lines, version_line)
-
-            if record and record.owner and record.repo then
-                table.insert(lines, string.format(_("Repo: %s/%s"), record.owner, record.repo))
-            else
-                table.insert(lines, _("Repo: (not matched)"))
-            end
-
-            if remote and remote.remote_version then
-                table.insert(lines, formatRemoteStatus(remote))
-            elseif remote and remote.error then
-                table.insert(lines, formatRemoteStatus(remote))
-            else
-                table.insert(lines, _("Remote: (not checked)"))
-            end
-
-            if item.has_update then
-                table.insert(lines, _("Status: Update available"))
-            elseif record and record.owner and record.repo then
-                table.insert(lines, _("Status: Up to date"))
-            else
-                table.insert(lines, _("Status: Needs matching"))
-            end
-
-            local text = table.concat(lines, "\n")
+            -- Three lines, the most a list row shows: title (+ stars), description,
+            -- and the version line with the one status that matters. The repo name
+            -- and check time stay in the details popup and the summary header.
+            local full_name = recordFullName(record)
+            local text = InstalledRows.pluginRowText{
+                title = lines[1],
+                stars = full_name and stars_by_name[full_name:lower()] or nil,
+                description = firstNonEmpty(record and record.repo_description, plugin.description),
+                status_line = InstalledRows.statusLine{
+                    version_line = version_line,
+                    linked = full_name ~= nil,
+                    remote_seen = remote_version_str ~= nil,
+                    has_update = item.has_update,
+                    remote_error = remote and remote.error and tostring(remote.error) or nil,
+                },
+            }
             local entry = {
                 text = text,
                 dim = not item.has_update,
