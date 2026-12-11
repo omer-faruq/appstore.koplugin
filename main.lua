@@ -5044,6 +5044,11 @@ function AppStoreBrowserDialog:init()
                 }
                 if spec.selected and btn.label_widget then
                     btn.label_widget.fgcolor = Blitbuffer.COLOR_WHITE
+                    -- A two-line TextBoxWidget (long translation) renders at creation:
+                    -- redraw it, or the text stays black on gray.
+                    if btn.label_widget.update then
+                        btn.label_widget:update()
+                    end
                 end
                 table.insert(tb, btn)
                 widgets[#widgets + 1] = btn
@@ -5061,7 +5066,9 @@ function AppStoreBrowserDialog:init()
                 spans = spans - w:getSize().w
             end
             for _i, w in ipairs(widgets) do
-                w:free()
+                if w.free then
+                    w:free()
+                end
             end
             tb, widgets, ids = buildToolbar(math.floor((available - spans) / #widgets))
         end
@@ -7952,7 +7959,9 @@ function AppStore:makeNavToolbar(mode, kind)
             text = spec.text,
             group = spec.group,
             selected = spec.selected,
-            callback = spec.selected and function() end or actions[spec.action],
+            -- No callback on the selected button: the tap is still consumed, but
+            -- there is no flash (which would also square off its rounded corners).
+            callback = not spec.selected and actions[spec.action] or nil,
         }
     end
     return buttons
