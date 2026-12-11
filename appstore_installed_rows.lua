@@ -1,0 +1,82 @@
+--[[--
+Row text for the "Installed plugins" list.
+
+AppStoreListItem shows at most three lines per row and cuts the rest with "…",
+so a row is built as exactly: the title (with the repo's star badge when it is
+linked), one line of description, and one status line. Pure string work with no
+KOReader dependencies, so it is testable with plain LuaJIT
+(tests/appstore_installed_rows_test.lua).
+--]]
+local _ = require("appstore_gettext")
+
+local Rows = {}
+
+-- Characters, not bytes: about one line on a 6" screen in landscape.
+Rows.DESCRIPTION_MAX = 60
+
+local SEPARATOR = " • "
+
+-- One UTF-8 character: a lead byte and its continuation bytes.
+local UTF8_CHAR = "[%z\1-\127\194-\244][\128-\191]*"
+
+-- Collapse a description to one line of at most max_chars characters,
+-- ending in "…" when cut. Anything that is not usable text gives "".
+function Rows.oneLine(text, max_chars)
+    if type(text) ~= "string" then
+        return ""
+    end
+    -- A _meta.lua that set description to a function shows up as this string.
+    if text:match("^function:%s*0x%x+$") then
+        return ""
+    end
+    local flat = text:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    local chars = {}
+    for ch in flat:gmatch(UTF8_CHAR) do
+        chars[#chars + 1] = ch
+    end
+    if #chars <= max_chars then
+        return flat
+    end
+    return table.concat(chars, "", 1, max_chars - 1) .. "…"
+end
+
+-- Same badge text as the browser list (formatRepoEntry in main.lua).
+function Rows.starsBadge(stars)
+    if type(stars) ~= "number" then
+        return nil
+    end
+    return string.format("⭐ %d", math.floor(stars))
+end
+
+-- o = { version_line, linked, remote_seen, has_update, remote_error }
+function Rows.statusLine(o)
+    local status
+    if not o.linked then
+        status = _("Repo: (not matched)")
+    elseif o.remote_seen then
+        status = o.has_update and _("Status: Update available") or _("Status: Up to date")
+    elseif o.remote_error then
+        status = _("Remote check failed: ") .. o.remote_error
+    else
+        status = _("Remote: (not checked)")
+    end
+    return o.version_line .. SEPARATOR .. status
+end
+
+-- o = { title, stars, description, status_line }
+function Rows.pluginRowText(o)
+    local title = o.title
+    local badge = Rows.starsBadge(o.stars)
+    if badge then
+        title = title .. " — " .. badge
+    end
+    local lines = { title }
+    local description = Rows.oneLine(o.description, Rows.DESCRIPTION_MAX)
+    if description ~= "" then
+        lines[#lines + 1] = "  " .. description
+    end
+    lines[#lines + 1] = o.status_line
+    return table.concat(lines, "\n")
+end
+
+return Rows
