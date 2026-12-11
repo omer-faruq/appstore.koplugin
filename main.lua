@@ -230,6 +230,55 @@ local extractRepoOwner
 local ensureCacheDir
 local ensurePatchesDir
 local downloadToFile
+
+-- One more try when a download could not connect or stalled: a connection that fails once
+-- often works a moment later. Not after a sink timeout: the whole transfer ran past its
+-- deadline, which a slow link repeats, and the UI would stay frozen twice as long. The
+-- download blocks the UI loop, so each message goes up with a forced repaint; nothing would
+-- draw it otherwise.
+local function downloadWithRetry(url, local_path, progress_text)
+    local progress = InfoMessage:new{ text = progress_text, timeout = 0 }
+    UIManager:show(progress)
+    UIManager:forceRePaint()
+    local ok, err = downloadToFile(url, local_path)
+    if not ok and Net.isConnectFailure(err) and err ~= socketutil.SINK_TIMEOUT_CODE then
+        logger.warn("appstore: download failed, trying once more:", url, err)
+        util.removeFile(local_path)
+        UIManager:close(progress)
+        progress = InfoMessage:new{ text = _("Could not connect. Trying again…"), timeout = 0 }
+        UIManager:show(progress)
+        UIManager:forceRePaint()
+        ok, err = downloadToFile(url, local_path)
+    end
+    UIManager:close(progress)
+    return ok, err
+end
+
+-- A connection problem gets plain words and a way to start over; anything else (a server
+-- answer such as 404) keeps the exact reason, which is what someone reporting it needs.
+-- The raw reason of a connection problem still goes to the log. `on_give_up`, optional, runs
+-- when the install is over for good: Close, or an error that offers no retry.
+local function showDownloadFailed(err, retry, on_give_up)
+    if Net.isConnectFailure(err) then
+        logger.warn("appstore: download failed:", err)
+        UIManager:show(ConfirmBox:new{
+            text = _("Could not connect to the download server. Check that Wi-Fi is working, then try again."),
+            ok_text = _("Try again"),
+            cancel_text = _("Close"),
+            -- ConfirmBox closes itself after its callback; the next tick lets it go before
+            -- the blocking download starts.
+            ok_callback = function()
+                UIManager:nextTick(retry)
+            end,
+            cancel_callback = on_give_up,
+        })
+        return
+    end
+    if on_give_up then
+        on_give_up()
+    end
+    UIManager:show(InfoMessage:new{ text = _("Download failed: ") .. tostring(err), timeout = 6 })
+end
 local buildPatchDownloadUrl
 local derivePluginRepoPath
 local sanitizeMetaPath
@@ -4740,13 +4789,15 @@ function AppStore:_installPatchFromRepoInternal(repo, patch)
     end
     local target_path = patches_dir .. "/" .. patch.filename
     local temp_path = target_path .. ".download"
-    local progress = InfoMessage:new{ text = _("Downloading patch…"), timeout = 0 }
-    UIManager:show(progress)
-    local ok, download_err = downloadToFile(url, temp_path)
-    UIManager:close(progress)
+    local ok, download_err = downloadWithRetry(url, temp_path, _("Downloading patch…"))
     if not ok then
         util.removeFile(temp_path)
-        UIManager:show(InfoMessage:new{ text = _("Download failed: ") .. tostring(download_err), timeout = 6 })
+        showDownloadFailed(download_err, function()
+            self:installPatchFromRepo(repo, patch)
+        end, function()
+            -- Otherwise the next, unrelated patch install would report itself as this update.
+            self.pending_patch_install = nil
+        end)
         return
     end
     util.removeFile(target_path)
@@ -6295,13 +6346,12 @@ function AppStore:installPluginFromReleaseAsset(repo, release, asset)
         local safe_name = tostring(asset.name or (repo.name .. "-asset.zip")):gsub("[^%w_%-%.]", "_")
         local zip_path = string.format("%s/%s-%d.zip", downloads_dir, safe_name, os.time())
 
-        local progress = InfoMessage:new{ text = _("Downloading release asset…"), timeout = 0 }
-        UIManager:show(progress)
-        local ok, err = downloadToFile(url, zip_path)
-        UIManager:close(progress)
+        local ok, err = downloadWithRetry(url, zip_path, _("Downloading release asset…"))
         if not ok then
             util.removeFile(zip_path)
-            UIManager:show(InfoMessage:new{ text = _("Download failed: ") .. tostring(err), timeout = 6 })
+            showDownloadFailed(err, function()
+                self:installPluginFromReleaseAsset(repo, release, asset)
+            end)
             return
         end
 
@@ -9569,20 +9619,13 @@ function AppStore:_installPluginFromRepoInternal(repo)
     end
     local zip_path = string.format("%s/%s-%d.zip", downloads_dir, repo.name, os.time())
 
-    local progress = InfoMessage:new{
-        text = _("Downloading plugin archive…"),
-        timeout = 0,
-    }
-    UIManager:show(progress)
-    local ok, err = downloadToFile(url, zip_path)
-    UIManager:close(progress)
+    local ok, err = downloadWithRetry(url, zip_path, _("Downloading plugin archive…"))
 
     if not ok then
         util.removeFile(zip_path)
-        UIManager:show(InfoMessage:new{
-            text = _("Download failed: ") .. tostring(err),
-            timeout = 6,
-        })
+        showDownloadFailed(err, function()
+            self:installPluginFromRepo(repo)
+        end)
         return
     end
 

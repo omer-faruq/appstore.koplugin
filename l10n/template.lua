@@ -426,4 +426,7 @@ Changes will take effect after restart.",
     ["Custom"] = "Custom",
     ["Discover and manage community plugins and patches from GitHub topics."] = "Discover and manage community plugins and patches from GitHub topics.",
     ["Wi-Fi is connected, but the internet cannot be reached. Turn Wi-Fi off and on again, or restart KOReader."] = "Wi-Fi is connected, but the internet cannot be reached. Turn Wi-Fi off and on again, or restart KOReader.",
+    ["Could not connect. Trying again…"] = "Could not connect. Trying again…",
+    ["Could not connect to the download server. Check that Wi-Fi is working, then try again."] = "Could not connect to the download server. Check that Wi-Fi is working, then try again.",
+    ["Try again"] = "Try again",
 }
