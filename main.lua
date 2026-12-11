@@ -1555,38 +1555,8 @@ function AppStore:buildUpdateBrowserItems(summary)
     summary = summary or self:collectUpdateSummary()
     local items = {}
 
-    items[#items + 1] = {
-        text = "⮤ " .. _("Switch to plugin list"),
-        keep_menu_open = true,
-        focus_id = "switch_list",
-        callback = function()
-            self:closeUpdatesDialog(true)
-            self:showBrowser("plugin")
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = "↔ " .. _("Switch to installed patches"),
-        keep_menu_open = true,
-        focus_id = "switch_installed",
-        callback = function()
-            self:closeUpdatesDialog(true)
-            self:showPatchUpdatesDialog()
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = _("Check all updates"),
-        keep_menu_open = true,
-        focus_id = "check_all",
-        callback = function()
-            self:checkAllUpdates()
-        end,
-    }
-    items[#items].separator = true
-
+    -- Switch / Check all live in the dialog's compact toolbar (showUpdatesDialog);
+    -- only the Filter state control stays a list row.
     local current_filter
     if self.updates_state.filter_only_outdated then
         current_filter = _("Needs update")
@@ -1640,38 +1610,8 @@ function AppStore:buildPatchUpdateBrowserItems(summary)
     summary = summary or self:collectPatchUpdateSummary()
     local items = {}
 
-    items[#items + 1] = {
-        text ="⮤ " .. _("Switch to patch list"),
-        keep_menu_open = true,
-        focus_id = "switch_list",
-        callback = function()
-            self:closePatchUpdatesDialog(true)
-            self:showBrowser("patch")
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = "↔ " .. _("Switch to installed plugins"),
-        keep_menu_open = true,
-        focus_id = "switch_installed",
-        callback = function()
-            self:closePatchUpdatesDialog(true)
-            self:showUpdatesDialog()
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = _("Check all updates"),
-        keep_menu_open = true,
-        focus_id = "check_all",
-        callback = function()
-            self:refreshPatchUpdates()
-        end,
-    }
-    items[#items].separator = true
-
+    -- Switch / Check all live in the dialog's compact toolbar (showPatchUpdatesDialog);
+    -- only the Filter state control stays a list row.
     local current_filter
     if self.patch_updates_state.filter_only_outdated then
         current_filter = _("Needs update")
@@ -1949,6 +1889,18 @@ function AppStore:showUpdatesDialog()
     local entries, total_pages = self:buildUpdateBrowserItems(summary)
     local initial_focus = self.updates_focus_hint
     self.updates_focus_hint = nil
+    -- Compact toolbar, as in the browser: short actions kept out of the list body.
+    local toolbar_buttons = {
+        { id = "list", text = "⮤ " .. _("Plugins"), callback = function()
+            self:closeUpdatesDialog(true)
+            self:showBrowser("plugin")
+        end },
+        { id = "switch", text = "↔ " .. _("Patches"), callback = function()
+            self:closeUpdatesDialog(true)
+            self:showPatchUpdatesDialog()
+        end },
+        { id = "refresh", text = _("Refresh"), callback = function() self:checkAllUpdates() end },
+    }
     local dialog = AppStoreBrowserDialog:new{
         title = _("App Store · Installed plugins"),
         items = entries,
@@ -1956,6 +1908,7 @@ function AppStore:showUpdatesDialog()
         page = self.updates_state.page or 1,
         total_pages = total_pages,
         initial_focus = initial_focus,
+        toolbar_buttons = toolbar_buttons,
         on_settings_tap = function()
             self:showPluginUpdatesSettings()
         end,
@@ -2086,6 +2039,18 @@ function AppStore:showPatchUpdatesDialog()
     local entries, total_pages = self:buildPatchUpdateBrowserItems(summary)
     local initial_focus = self.patch_updates_focus_hint
     self.patch_updates_focus_hint = nil
+    -- Compact toolbar, mirroring the installed-plugins one.
+    local toolbar_buttons = {
+        { id = "list", text = "⮤ " .. _("Patches"), callback = function()
+            self:closePatchUpdatesDialog(true)
+            self:showBrowser("patch")
+        end },
+        { id = "switch", text = "↔ " .. _("Plugins"), callback = function()
+            self:closePatchUpdatesDialog(true)
+            self:showUpdatesDialog()
+        end },
+        { id = "refresh", text = _("Refresh"), callback = function() self:refreshPatchUpdates() end },
+    }
     local dialog = AppStoreBrowserDialog:new{
         title = _("App Store · Installed patches"),
         items = entries,
@@ -2093,6 +2058,7 @@ function AppStore:showPatchUpdatesDialog()
         page = self.patch_updates_state.page or 1,
         total_pages = total_pages,
         initial_focus = initial_focus,
+        toolbar_buttons = toolbar_buttons,
         on_settings_tap = function()
             self:showPatchUpdatesSettings()
         end,
