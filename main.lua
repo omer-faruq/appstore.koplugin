@@ -5036,26 +5036,58 @@ function AppStoreBrowserDialog:init()
     -- Refresh / Manage) as a single centered button row, kept OUT of the
     -- scrollable list so they don't eat ~3 rows of list space. State controls
     -- (Filter / Sort) stay as full-width list rows since their text is variable.
+    --
+    -- A spec may also carry `group` (buttons of one group sit closer together and
+    -- read as one switch) and `selected` (drawn like KOReader's ToggleSwitch: dark
+    -- gray fill, white text; focus still inverts it, so D-pad users see both).
     local toolbar_height = 0
     if self.toolbar_buttons and #self.toolbar_buttons > 0 then
-        local tb = HorizontalGroup:new{}
-        self._toolbar_widgets = {}
-        self._toolbar_ids = {}
-        for i, spec in ipairs(self.toolbar_buttons) do
-            if i > 1 then
-                table.insert(tb, HorizontalSpan:new{ width = Size.span.horizontal_default })
+        local group_span = Size.span.horizontal_small or math.floor(Size.span.horizontal_default / 2)
+        local function buildToolbar(button_width)
+            local tb = HorizontalGroup:new{}
+            local widgets, ids, prev_group = {}, {}, nil
+            for i, spec in ipairs(self.toolbar_buttons) do
+                if i > 1 then
+                    local same_group = spec.group ~= nil and spec.group == prev_group
+                    table.insert(tb, HorizontalSpan:new{
+                        width = same_group and group_span or Size.span.horizontal_default,
+                    })
+                end
+                prev_group = spec.group
+                -- Bordered, rounded button look (no background fill, so the border
+                -- stays visible); a selected button is filled instead.
+                local btn = Button:new{
+                    text = spec.text,
+                    radius = Size.radius.button,
+                    background = spec.selected and Blitbuffer.COLOR_DARK_GRAY or nil,
+                    width = button_width,
+                    callback = spec.callback,
+                }
+                if spec.selected and btn.label_widget then
+                    btn.label_widget.fgcolor = Blitbuffer.COLOR_WHITE
+                end
+                table.insert(tb, btn)
+                widgets[#widgets + 1] = btn
+                ids[#ids + 1] = { id = spec.id }
             end
-            -- Bordered, rounded button look (no background fill, so the border
-            -- stays visible).
-            local btn = Button:new{
-                text = spec.text,
-                radius = Size.radius.button,
-                callback = spec.callback,
-            }
-            table.insert(tb, btn)
-            self._toolbar_widgets[#self._toolbar_widgets + 1] = btn
-            self._toolbar_ids[#self._toolbar_ids + 1] = { id = spec.id }
+            return tb, widgets, ids
         end
+        local tb, widgets, ids = buildToolbar(nil)
+        -- Too wide for the screen (portrait, long translations): give every button an
+        -- equal share; Button then shrinks its own text to fit instead of clipping.
+        local available = self.width - 2 * Size.padding.default
+        if tb:getSize().w > available then
+            local spans = tb:getSize().w
+            for _i, w in ipairs(widgets) do
+                spans = spans - w:getSize().w
+            end
+            for _i, w in ipairs(widgets) do
+                w:free()
+            end
+            tb, widgets, ids = buildToolbar(math.floor((available - spans) / #widgets))
+        end
+        self._toolbar_widgets = widgets
+        self._toolbar_ids = ids
         self.toolbar = tb
         toolbar_height = tb:getSize().h + Size.span.vertical_default
     end
