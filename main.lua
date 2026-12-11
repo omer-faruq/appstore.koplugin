@@ -55,6 +55,10 @@ local logger = require("logger")
 
 local ALLOW_DELETE_UNLINKED_PLUGINS_KEY = "allow_delete_unlinked_plugins"
 local ALLOW_DELETE_UNLINKED_PATCHES_KEY = "allow_delete_unlinked_patches"
+-- "Hide disabled" on the Installed pages is remembered across restarts (unlike
+-- the one-of-three filter), since it is a lasting preference.
+local HIDE_DISABLED_PLUGINS_KEY = "installed_hide_disabled_plugins"
+local HIDE_DISABLED_PATCHES_KEY = "installed_hide_disabled_patches"
 local IGNORED_RELEASES_KEY = "ignored_releases"
 
 local STALE_WARNING_SECONDS = 7 * 24 * 3600
@@ -100,6 +104,8 @@ local REFRESH_SCHEDULE = {
 
 local PluginPaths = require("appstore_plugin_paths")
 local InstallHelpers = require("appstore_install_helpers")
+local InstalledRows = require("appstore_installed_rows")
+local Nav = require("appstore_nav")
 local PATCHES_ROOT = DataStorage:getDataDir() .. "/patches"
 
 local AppStore = WidgetContainer:extend{
@@ -774,9 +780,24 @@ function AppStore:buildPatchUpdateItems(summary)
     local entries = {}
     local filter_updates = self.patch_updates_state.filter_only_outdated
     local filter_linked = self.patch_updates_state.filter_only_linked
+    local hide_disabled = AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true
+    local hidden_count = 0
     for idx, patch_item in ipairs(summary.data or {}) do
         local is_linked = patch_item.record and patch_item.record.owner and patch_item.record.repo
-        if ((not filter_updates) or patch_item.needs_update) and ((not filter_linked) or is_linked) then
+        local filter_args = {
+            only_outdated = filter_updates,
+            only_linked = filter_linked,
+            has_update = patch_item.needs_update,
+            linked = is_linked and true or false,
+            disabled = (patch_item.patch.disabled or isPatchDisabled(patch_item.patch.filename)) and true or false,
+        }
+        local shown_without_hiding = InstalledRows.passesFilter(filter_args)
+        filter_args.hide_disabled = hide_disabled
+        local shown = InstalledRows.passesFilter(filter_args)
+        if shown_without_hiding and not shown then
+            hidden_count = hidden_count + 1
+        end
+        if shown then
             local patch = patch_item.patch
             local record = patch_item.record
             local remote_entry = patch_item.remote_entry
@@ -816,9 +837,9 @@ function AppStore:buildPatchUpdateItems(summary)
 
     if #entries == 0 then
         if self.patch_updates_state.filter_only_outdated then
-            entries[#entries + 1] = { text = _("No patches need updates."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No patches need updates."), hidden_count), select_enabled = false }
         else
-            entries[#entries + 1] = { text = _("No patches to display."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No patches to display."), hidden_count), select_enabled = false }
         end
     end
 
@@ -919,23 +940,6 @@ local function buildMetaPathCandidates(record)
     add("_meta.lua")
 
     return candidates
-end
-
-local function formatRemoteStatus(remote)
-    if not remote then
-        return _("Remote: (not checked)")
-    end
-    if remote.remote_version then
-        local ts = remote.last_checked and formatTimestamp(remote.last_checked)
-        if ts then
-            return string.format(_("Remote: %s (checked %s)"), remote.remote_version, ts)
-        end
-        return string.format(_("Remote: %s"), remote.remote_version)
-    end
-    if remote.error then
-        return _("Remote check failed: ") .. tostring(remote.error)
-    end
-    return _("Remote: (not checked)")
 end
 
 local function firstNonEmpty(...)
@@ -1193,12 +1197,13 @@ local function listInstalledPlugins()
                     local scan = scanned.by_path[path]
                     if not scan then
                         local meta = loadPluginMeta(root, entry)
-                        -- Not kept: name and version are everything anyone reads out of it,
-                        -- and they are taken here. Holding the parsed table would keep one
-                        -- alive per installed plugin for as long as KOReader runs.
+                        -- Not kept: name, version and description are everything anyone
+                        -- reads out of it, and they are taken here. Holding the parsed table
+                        -- would keep one alive per installed plugin for as long as KOReader runs.
                         scan = {
                             name = getPluginDisplayName(meta, entry),
                             version = meta and meta.version or nil,
+                            description = (meta and type(meta.description) == "string") and meta.description or nil,
                             latest_mtime = getLatestModificationTimestamp(path),
                         }
                         scanned.by_path[path] = scan
@@ -1208,13 +1213,14 @@ local function listInstalledPlugins()
                     -- it into the scan as well so the next rebuild inherits it.
                     --
                     -- The parsed _meta.lua itself is not handed out. Nothing reads it --
-                    -- name and version are taken from it once, here -- and sharing one
+                    -- name, version and description are taken from it once, here -- and sharing one
                     -- parsed table across calls that used to get their own would have bitten
                     -- quietly the day something wrote to it.
                     table.insert(plugins, {
                         dirname = entry,
                         name = scan.name,
                         version = scan.version,
+                        description = scan.description,
                         root = root,
                         path = path,
                         meta_path_hint = entry .. "/_meta.lua",
@@ -1432,9 +1438,48 @@ function AppStore:buildUpdateItems(summary)
     local entries = {}
     local filter_updates = self.updates_state.filter_only_outdated
     local filter_linked = self.updates_state.filter_only_linked
+    local hide_disabled = AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true
+    local hidden_count = 0
+
+    -- Star badges for linked plugins, read from the repo cache in one query. A cache
+    -- that cannot be read only costs the badges, never the list.
+    local function recordFullName(record)
+        if not (record and record.owner and record.repo) then
+            return nil
+        end
+        return record.repo_full_name or (record.owner .. "/" .. record.repo)
+    end
+    local linked_names = {}
+    for _idx, item in ipairs(summary.data or {}) do
+        local full_name = recordFullName(item.record)
+        if full_name then
+            linked_names[#linked_names + 1] = full_name
+        end
+    end
+    local stars_by_name = {}
+    if #linked_names > 0 and Cache.getStarsByFullName then
+        local ok, result = pcall(Cache.getStarsByFullName, "plugin", linked_names)
+        if ok and type(result) == "table" then
+            stars_by_name = result
+        end
+    end
+
     for idx, item in ipairs(summary.data or {}) do
         local is_linked = item.record and item.record.owner and item.record.repo
-        if ((not filter_updates) or item.has_update) and ((not filter_linked) or is_linked) then
+        local filter_args = {
+            only_outdated = filter_updates,
+            only_linked = filter_linked,
+            has_update = item.has_update,
+            linked = is_linked and true or false,
+            disabled = isPluginDisabled(item.plugin.dirname),
+        }
+        local shown_without_hiding = InstalledRows.passesFilter(filter_args)
+        filter_args.hide_disabled = hide_disabled
+        local shown = InstalledRows.passesFilter(filter_args)
+        if shown_without_hiding and not shown then
+            hidden_count = hidden_count + 1
+        end
+        if shown then
             local plugin = item.plugin
             local record = item.record
             local remote = item.remote
@@ -1500,31 +1545,24 @@ function AppStore:buildUpdateItems(summary)
             if update_reason then
                 version_line = version_line .. " (" .. update_reason .. ")"
             end
-            table.insert(lines, version_line)
-
-            if record and record.owner and record.repo then
-                table.insert(lines, string.format(_("Repo: %s/%s"), record.owner, record.repo))
-            else
-                table.insert(lines, _("Repo: (not matched)"))
-            end
-
-            if remote and remote.remote_version then
-                table.insert(lines, formatRemoteStatus(remote))
-            elseif remote and remote.error then
-                table.insert(lines, formatRemoteStatus(remote))
-            else
-                table.insert(lines, _("Remote: (not checked)"))
-            end
-
-            if item.has_update then
-                table.insert(lines, _("Status: Update available"))
-            elseif record and record.owner and record.repo then
-                table.insert(lines, _("Status: Up to date"))
-            else
-                table.insert(lines, _("Status: Needs matching"))
-            end
-
-            local text = table.concat(lines, "\n")
+            -- Three lines, the most a list row shows: title (+ stars), the version line
+            -- with the one status that matters, and the description. The repo name
+            -- and check time stay in the details popup and the summary header.
+            local full_name = recordFullName(record)
+            local text = InstalledRows.pluginRowText{
+                title = lines[1],
+                stars = full_name and stars_by_name[full_name:lower()] or nil,
+                description = firstNonEmpty(record and record.repo_description, plugin.description),
+                status_line = InstalledRows.statusLine{
+                    version_line = version_line,
+                    linked = full_name ~= nil,
+                    -- Checked, even when the repo reports no version (no release, no _meta version).
+                    remote_seen = remote_version_str ~= nil
+                        or (remote ~= nil and remote.last_checked ~= nil and not remote.error),
+                    has_update = item.has_update,
+                    remote_error = remote and remote.error and tostring(remote.error) or nil,
+                },
+            }
             local entry = {
                 text = text,
                 dim = not item.has_update,
@@ -1540,9 +1578,9 @@ function AppStore:buildUpdateItems(summary)
 
     if #entries == 0 then
         if self.updates_state.filter_only_outdated then
-            entries[#entries + 1] = { text = _("No plugins need updates."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No plugins need updates."), hidden_count), select_enabled = false }
         else
-            entries[#entries + 1] = { text = _("No plugins to display."), select_enabled = false }
+            entries[#entries + 1] = { text = InstalledRows.emptyMessage(_("No plugins to display."), hidden_count), select_enabled = false }
         end
     end
 
@@ -1554,38 +1592,8 @@ function AppStore:buildUpdateBrowserItems(summary)
     summary = summary or self:collectUpdateSummary()
     local items = {}
 
-    items[#items + 1] = {
-        text = "⮤ " .. _("Switch to plugin list"),
-        keep_menu_open = true,
-        focus_id = "switch_list",
-        callback = function()
-            self:closeUpdatesDialog(true)
-            self:showBrowser("plugin")
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = "↔ " .. _("Switch to installed patches"),
-        keep_menu_open = true,
-        focus_id = "switch_installed",
-        callback = function()
-            self:closeUpdatesDialog(true)
-            self:showPatchUpdatesDialog()
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = _("Check all updates"),
-        keep_menu_open = true,
-        focus_id = "check_all",
-        callback = function()
-            self:checkAllUpdates()
-        end,
-    }
-    items[#items].separator = true
-
+    -- Switch / Check all live in the dialog's compact toolbar (showUpdatesDialog);
+    -- only the Filter state control stays a list row.
     local current_filter
     if self.updates_state.filter_only_outdated then
         current_filter = _("Needs update")
@@ -1594,6 +1602,8 @@ function AppStore:buildUpdateBrowserItems(summary)
     else
         current_filter = _("All plugins")
     end
+    current_filter = InstalledRows.filterLabel(current_filter,
+        AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true)
 
     items[#items + 1] = {
         text = _("Filter: ") .. current_filter,
@@ -1639,38 +1649,8 @@ function AppStore:buildPatchUpdateBrowserItems(summary)
     summary = summary or self:collectPatchUpdateSummary()
     local items = {}
 
-    items[#items + 1] = {
-        text ="⮤ " .. _("Switch to patch list"),
-        keep_menu_open = true,
-        focus_id = "switch_list",
-        callback = function()
-            self:closePatchUpdatesDialog(true)
-            self:showBrowser("patch")
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = "↔ " .. _("Switch to installed plugins"),
-        keep_menu_open = true,
-        focus_id = "switch_installed",
-        callback = function()
-            self:closePatchUpdatesDialog(true)
-            self:showUpdatesDialog()
-        end,
-    }
-    items[#items].separator = true
-
-    items[#items + 1] = {
-        text = _("Check all updates"),
-        keep_menu_open = true,
-        focus_id = "check_all",
-        callback = function()
-            self:refreshPatchUpdates()
-        end,
-    }
-    items[#items].separator = true
-
+    -- Switch / Check all live in the dialog's compact toolbar (showPatchUpdatesDialog);
+    -- only the Filter state control stays a list row.
     local current_filter
     if self.patch_updates_state.filter_only_outdated then
         current_filter = _("Needs update")
@@ -1679,6 +1659,8 @@ function AppStore:buildPatchUpdateBrowserItems(summary)
     else
         current_filter = _("All patches")
     end
+    current_filter = InstalledRows.filterLabel(current_filter,
+        AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true)
 
     items[#items + 1] = {
         text = _("Filter: ") .. current_filter,
@@ -1948,6 +1930,7 @@ function AppStore:showUpdatesDialog()
     local entries, total_pages = self:buildUpdateBrowserItems(summary)
     local initial_focus = self.updates_focus_hint
     self.updates_focus_hint = nil
+    local toolbar_buttons = self:makeNavToolbar("installed", "plugin")
     local dialog = AppStoreBrowserDialog:new{
         title = _("App Store · Installed plugins"),
         items = entries,
@@ -1955,6 +1938,7 @@ function AppStore:showUpdatesDialog()
         page = self.updates_state.page or 1,
         total_pages = total_pages,
         initial_focus = initial_focus,
+        toolbar_buttons = toolbar_buttons,
         on_settings_tap = function()
             self:showPluginUpdatesSettings()
         end,
@@ -2085,6 +2069,7 @@ function AppStore:showPatchUpdatesDialog()
     local entries, total_pages = self:buildPatchUpdateBrowserItems(summary)
     local initial_focus = self.patch_updates_focus_hint
     self.patch_updates_focus_hint = nil
+    local toolbar_buttons = self:makeNavToolbar("installed", "patch")
     local dialog = AppStoreBrowserDialog:new{
         title = _("App Store · Installed patches"),
         items = entries,
@@ -2092,6 +2077,7 @@ function AppStore:showPatchUpdatesDialog()
         page = self.patch_updates_state.page or 1,
         total_pages = total_pages,
         initial_focus = initial_focus,
+        toolbar_buttons = toolbar_buttons,
         on_settings_tap = function()
             self:showPatchUpdatesSettings()
         end,
@@ -2229,6 +2215,21 @@ function AppStore:showPluginFilterDialog()
         },
         {
             {
+                text = makeCheckbox(AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true) .. _("Hide disabled"),
+                background = Blitbuffer.COLOR_WHITE,
+                callback = function()
+                    UIManager:close(self.plugin_filter_dialog)
+                    AppStoreSettings:saveSetting(HIDE_DISABLED_PLUGINS_KEY, not (AppStoreSettings:readSetting(HIDE_DISABLED_PLUGINS_KEY) == true))
+                    AppStoreSettings:flush()
+                    self:resetPageAndScroll(self.updates_state, self.updates_menu)
+                    UIManager:nextTick(function()
+                        self:updateUpdatesDialog()
+                    end)
+                end,
+            },
+        },
+        {
+            {
                 text = _("Close"),
                 background = Blitbuffer.COLOR_WHITE,
                 callback = function()
@@ -2324,6 +2325,25 @@ function AppStore:showPatchFilterDialog()
                     self.patch_updates_state.filter_only_outdated = false
                     self.patch_updates_state.filter_only_linked = true
                     -- A new filter changes the matching set, so restart at page 1.
+                    self:resetPageAndScroll(self.patch_updates_state, self.patch_updates_menu)
+                    UIManager:nextTick(function()
+                        if self.patch_updates_menu then
+                            self:updatePatchUpdatesDialog()
+                        else
+                            self:showPatchUpdatesDialog()
+                        end
+                    end)
+                end,
+            },
+        },
+        {
+            {
+                text = makeCheckbox(AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true) .. _("Hide disabled"),
+                background = Blitbuffer.COLOR_WHITE,
+                callback = function()
+                    UIManager:close(self.patch_filter_dialog)
+                    AppStoreSettings:saveSetting(HIDE_DISABLED_PATCHES_KEY, not (AppStoreSettings:readSetting(HIDE_DISABLED_PATCHES_KEY) == true))
+                    AppStoreSettings:flush()
                     self:resetPageAndScroll(self.patch_updates_state, self.patch_updates_menu)
                     UIManager:nextTick(function()
                         if self.patch_updates_menu then
@@ -5067,26 +5087,72 @@ function AppStoreBrowserDialog:init()
     -- Refresh / Manage) as a single centered button row, kept OUT of the
     -- scrollable list so they don't eat ~3 rows of list space. State controls
     -- (Filter / Sort) stay as full-width list rows since their text is variable.
+    --
+    -- A spec may also carry `group` (buttons of one group sit closer together and
+    -- read as one switch) and `selected` (drawn like KOReader's ToggleSwitch: dark
+    -- gray fill, white text; focus still inverts it, so D-pad users see both).
     local toolbar_height = 0
     if self.toolbar_buttons and #self.toolbar_buttons > 0 then
-        local tb = HorizontalGroup:new{}
-        self._toolbar_widgets = {}
-        self._toolbar_ids = {}
-        for i, spec in ipairs(self.toolbar_buttons) do
-            if i > 1 then
-                table.insert(tb, HorizontalSpan:new{ width = Size.span.horizontal_default })
+        -- Grouped buttons sit close together and the groups far apart, so each
+        -- group reads as one switch; grouped buttons also get more room around
+        -- their text. Ungrouped toolbars keep the original look.
+        local in_group_span = math.floor(Size.span.horizontal_default / 2)
+        local between_groups_span = Size.span.horizontal_default * 3
+        local grouped_padding_h = Size.padding.large or Size.padding.default * 2
+        local function buildToolbar(button_width)
+            local tb = HorizontalGroup:new{}
+            local widgets, ids, prev_group = {}, {}, nil
+            for i, spec in ipairs(self.toolbar_buttons) do
+                if i > 1 then
+                    local span = Size.span.horizontal_default
+                    if spec.group ~= nil and prev_group ~= nil then
+                        span = spec.group == prev_group and in_group_span or between_groups_span
+                    end
+                    table.insert(tb, HorizontalSpan:new{ width = span })
+                end
+                prev_group = spec.group
+                -- Bordered, rounded button look (no background fill, so the border
+                -- stays visible); a selected button is filled instead.
+                local btn = Button:new{
+                    text = spec.text,
+                    radius = Size.radius.button,
+                    background = spec.selected and Blitbuffer.COLOR_DARK_GRAY or nil,
+                    padding_h = spec.group ~= nil and grouped_padding_h or nil,
+                    width = button_width,
+                    callback = spec.callback,
+                }
+                if spec.selected and btn.label_widget then
+                    btn.label_widget.fgcolor = Blitbuffer.COLOR_WHITE
+                    -- A two-line TextBoxWidget (long translation) renders at creation:
+                    -- redraw it, or the text stays black on gray.
+                    if btn.label_widget.update then
+                        btn.label_widget:update()
+                    end
+                end
+                table.insert(tb, btn)
+                widgets[#widgets + 1] = btn
+                ids[#ids + 1] = { id = spec.id }
             end
-            -- Bordered, rounded button look (no background fill, so the border
-            -- stays visible).
-            local btn = Button:new{
-                text = spec.text,
-                radius = Size.radius.button,
-                callback = spec.callback,
-            }
-            table.insert(tb, btn)
-            self._toolbar_widgets[#self._toolbar_widgets + 1] = btn
-            self._toolbar_ids[#self._toolbar_ids + 1] = { id = spec.id }
+            return tb, widgets, ids
         end
+        local tb, widgets, ids = buildToolbar(nil)
+        -- Too wide for the screen (portrait, long translations): give every button an
+        -- equal share; Button then shrinks its own text to fit instead of clipping.
+        local available = self.width - 2 * Size.padding.default
+        if tb:getSize().w > available then
+            local spans = tb:getSize().w
+            for _i, w in ipairs(widgets) do
+                spans = spans - w:getSize().w
+            end
+            for _i, w in ipairs(widgets) do
+                if w.free then
+                    w:free()
+                end
+            end
+            tb, widgets, ids = buildToolbar(math.floor((available - spans) / #widgets))
+        end
+        self._toolbar_widgets = widgets
+        self._toolbar_ids = ids
         self.toolbar = tb
         toolbar_height = tb:getSize().h + Size.span.vertical_default
     end
@@ -7912,6 +7978,74 @@ function AppStore:browserRefresh(opts)
     end)
 end
 
+-- The navigation bar every App Store page shows (see appstore_nav.lua): the same
+-- buttons in the same places, with the current mode and kind selected. Tapping the
+-- selected button does nothing; Refresh refreshes whatever this page shows.
+function AppStore:makeNavToolbar(mode, kind)
+    kind = kind == "patch" and "patch" or "plugin"
+    local function closeInstalled()
+        if kind == "plugin" then
+            self:closeUpdatesDialog(true)
+        else
+            self:closePatchUpdatesDialog(true)
+        end
+    end
+    local function showInstalled(which)
+        if which == "plugin" then
+            self:showUpdatesDialog()
+        else
+            self:showPatchUpdatesDialog()
+        end
+    end
+    local actions = {
+        browse = function()
+            closeInstalled()
+            self:showBrowser(kind)
+        end,
+        installed = function()
+            self:browserManageInstalled()
+        end,
+        plugin = function()
+            if mode == "browse" then
+                self:browserSwitchTab()
+            else
+                closeInstalled()
+                showInstalled("plugin")
+            end
+        end,
+        patch = function()
+            if mode == "browse" then
+                self:browserSwitchTab()
+            else
+                closeInstalled()
+                showInstalled("patch")
+            end
+        end,
+        refresh = function()
+            if mode == "browse" then
+                self:browserRefresh()
+            elseif kind == "plugin" then
+                self:checkAllUpdates()
+            else
+                self:refreshPatchUpdates()
+            end
+        end,
+    }
+    local buttons = {}
+    for _i, spec in ipairs(Nav.toolbar(mode, kind)) do
+        buttons[#buttons + 1] = {
+            id = spec.id,
+            text = spec.text,
+            group = spec.group,
+            selected = spec.selected,
+            -- No callback on the selected button: the tap is still consumed, but
+            -- there is no flash (which would also square off its rounded corners).
+            callback = not spec.selected and actions[spec.action] or nil,
+        }
+    end
+    return buttons
+end
+
 function AppStore:browserManageInstalled()
     self:ensureBrowserState()
     local kind = self.browser_state.kind or "plugin"
@@ -7978,13 +8112,7 @@ function AppStore:showBrowser(kind)
     -- across this rebuild. Consume it so later rebuilds focus normally.
     local initial_focus = self.browser_focus_hint
     self.browser_focus_hint = nil
-    -- Compact toolbar: short fixed-label actions, kept out of the list body.
-    local other_tab = self.browser_state.kind == "plugin" and _("Patches") or _("Plugins")
-    local toolbar_buttons = {
-        { id = "switch", text = "↔ " .. other_tab, callback = function() self:browserSwitchTab() end },
-        { id = "refresh", text = _("Refresh"), callback = function() self:browserRefresh() end },
-        { id = "manage", text = _("Installed"), callback = function() self:browserManageInstalled() end },
-    }
+    local toolbar_buttons = self:makeNavToolbar("browse", self.browser_state.kind)
     local dialog = AppStoreBrowserDialog:new{
         title = title,
         items = items,
