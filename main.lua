@@ -1510,8 +1510,8 @@ function AppStore:buildUpdateItems(summary)
             if update_reason then
                 version_line = version_line .. " (" .. update_reason .. ")"
             end
-            -- Three lines, the most a list row shows: title (+ stars), description,
-            -- and the version line with the one status that matters. The repo name
+            -- Three lines, the most a list row shows: title (+ stars), the version line
+            -- with the one status that matters, and the description. The repo name
             -- and check time stay in the details popup and the summary header.
             local full_name = recordFullName(record)
             local text = InstalledRows.pluginRowText{
@@ -1521,7 +1521,9 @@ function AppStore:buildUpdateItems(summary)
                 status_line = InstalledRows.statusLine{
                     version_line = version_line,
                     linked = full_name ~= nil,
-                    remote_seen = remote_version_str ~= nil,
+                    -- Checked, even when the repo reports no version (no release, no _meta version).
+                    remote_seen = remote_version_str ~= nil
+                        or (remote ~= nil and remote.last_checked ~= nil and not remote.error),
                     has_update = item.has_update,
                     remote_error = remote and remote.error and tostring(remote.error) or nil,
                 },

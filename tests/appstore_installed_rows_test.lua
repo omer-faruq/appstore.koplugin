@@ -51,14 +51,20 @@ check("status failed",
 check("status seen beats error",
     R.statusLine{ version_line = "Local: 1.0 → Remote: 1.0", linked = true, remote_seen = true, remote_error = "x" },
     "Local: 1.0 → Remote: 1.0 • Status: Up to date")
+-- Review finding 1: an update found by date alone (no remote version) must still say so.
+check("status update found by date only",
+    R.statusLine{ version_line = "Local: 1.0 (remote is newer by date)", linked = true, has_update = true },
+    "Local: 1.0 (remote is newer by date) • Status: Update available")
 check("status not checked",
     R.statusLine{ version_line = "Local: 1.0", linked = true },
     "Local: 1.0 • Remote: (not checked)")
 
--- pluginRowText: title (+ stars), description, status line.
+-- pluginRowText: title (+ stars), status line, description. The description comes
+-- last (review finding 2): if it wraps, the row's 3-line cap cuts the description,
+-- never the status.
 check("row full",
     R.pluginRowText{ title = "• appstore (appstore.koplugin)", stars = 718, description = "Store\nfor plugins.", status_line = "S" },
-    "• appstore (appstore.koplugin) — ⭐ 718\n  Store for plugins.\nS")
+    "• appstore (appstore.koplugin) — ⭐ 718\nS\n  Store for plugins.")
 check("row bare",
     R.pluginRowText{ title = "• SSH (SSH.koplugin)", description = "  ", status_line = "S" },
     "• SSH (SSH.koplugin)\nS")

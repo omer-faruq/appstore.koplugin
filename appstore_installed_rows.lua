@@ -3,7 +3,7 @@ Row text for the "Installed plugins" list.
 
 AppStoreListItem shows at most three lines per row and cuts the rest with "…",
 so a row is built as exactly: the title (with the repo's star badge when it is
-linked), one line of description, and one status line. Pure string work with no
+linked), one status line, and one line of description. Pure string work with no
 KOReader dependencies, so it is testable with plain LuaJIT
 (tests/appstore_installed_rows_test.lua).
 --]]
@@ -53,8 +53,11 @@ function Rows.statusLine(o)
     local status
     if not o.linked then
         status = _("Repo: (not matched)")
+    elseif o.has_update then
+        -- Also when the update was found by date alone, with no remote version.
+        status = _("Status: Update available")
     elseif o.remote_seen then
-        status = o.has_update and _("Status: Update available") or _("Status: Up to date")
+        status = _("Status: Up to date")
     elseif o.remote_error then
         status = _("Remote check failed: ") .. o.remote_error
     else
@@ -70,12 +73,14 @@ function Rows.pluginRowText(o)
     if badge then
         title = title .. " — " .. badge
     end
-    local lines = { title }
+    -- Status before description: when a long status or a description wraps (portrait,
+    -- wide CJK text, long translations), the row's 3-line cap cuts the description's
+    -- tail, never the status.
+    local lines = { title, o.status_line }
     local description = Rows.oneLine(o.description, Rows.DESCRIPTION_MAX)
     if description ~= "" then
         lines[#lines + 1] = "  " .. description
     end
-    lines[#lines + 1] = o.status_line
     return table.concat(lines, "\n")
 end
 
