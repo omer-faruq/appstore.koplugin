@@ -9993,44 +9993,55 @@ local function performSearchPage(query, page, per_page)
     return response, err
 end
 
--- Every repository matching `base_query`, forks included. GitHub's search leaves forks out
--- unless asked, so it takes two queries; `include_zero_star_forks` sets the lowest star
--- count the fork query asks for, which keeps unwanted 0-star forks off the wire entirely.
--- AppStoreSearch pages each one past the Search API's 1000-result ceiling, however many
--- repositories match (see appstore_search.lua).
-local function searchAllBranches(base_query, append)
-    local include_zero = AppStoreSettings:readSetting(INCLUDE_ZERO_STAR_FORKS_KEY) == true
-    local branches = {
-        { suffix = "", min_stars = 0 },
-        { suffix = " fork:only", min_stars = include_zero and 0 or 1 },
-    }
-    for _, branch in ipairs(branches) do
-        -- One search has failed already, and the refresh will be thrown away: the rest
-        -- would only cost more requests (a full timeout each, with the network down).
-        if AppStore._refresh_search_incomplete or AppStore._refresh_cancelled then
-            return
-        end
-        local query = base_query .. branch.suffix
-        local err, partial = AppStoreSearch.collect(query, {
-            fetch = performSearchPage,
-            append = append,
-            min_stars = branch.min_stars,
-            warn = logger.warn,
-        })
-        -- What was collected stays collected, and the next branch still runs (a cancelled
-        -- one returns at once). A failed request has marked the refresh incomplete already;
-        -- marked here too for the search's own errors (GitHub said its results were partial).
-        if err and not AppStore.searchWasCancelled(err) then
-            AppStore._refresh_search_incomplete = true
-            logger.warn("AppStore search error", query, type(err) == "table" and err.body or err)
-        end
-        -- GitHub left something out that could not be made good (see appstore_search):
-        -- what came back is merged into the cache rather than replacing it, and the refresh
-        -- is not stamped healthy, so the next one tries again.
-        if partial then
-            AppStore._refresh_search_partial = true
-        end
+-- One search of a refresh: `branch.query` (forks or not, see fetchAndStore), paged past the
+-- Search API's 1000-result ceiling however many repositories match (see appstore_search.lua).
+-- `on_total(n)` is called once, with GitHub's count of the whole branch, as soon as the first
+-- page has it: the first request of a search is always the whole history in one window.
+local function searchBranch(branch, append, on_total)
+    -- One search has failed already, and the refresh will be thrown away: the rest would
+    -- only cost more requests (a full timeout each, with the network down).
+    if AppStore._refresh_search_incomplete or AppStore._refresh_cancelled then
+        return
     end
+    local query = branch.query
+    local told = false
+    local err, partial = AppStoreSearch.collect(query, {
+        fetch = function(q, page, per_page)
+            local response, fetch_err = performSearchPage(q, page, per_page)
+            if response and not told then
+                told = true
+                on_total(tonumber(response.total_count) or 0)
+            end
+            return response, fetch_err
+        end,
+        append = append,
+        min_stars = branch.min_stars,
+        warn = logger.warn,
+    })
+    -- What was collected stays collected, and the next branch still runs (a cancelled one
+    -- returns at once). A failed request has marked the refresh incomplete already; marked
+    -- here too for the search's own errors (GitHub said its results were partial).
+    if err and not AppStore.searchWasCancelled(err) then
+        AppStore._refresh_search_incomplete = true
+        logger.warn("AppStore search error", query, type(err) == "table" and err.body or err)
+    end
+    -- GitHub left something out that could not be made good (see appstore_search): what
+    -- came back is merged into the cache rather than replacing it, and the refresh is not
+    -- stamped healthy, so the next one tries again.
+    if partial then
+        AppStore._refresh_search_partial = true
+    end
+end
+
+-- A share of a stage, 0..1, from `done` out of an `expected` that is only an estimate. Exact
+-- up to 90%; past it, it keeps creeping towards the end without reaching it. A bar that
+-- simply stops at its end while the work goes on (the estimate was low) reads as a hang.
+function AppStore.softProgress(done, expected)
+    local r = (tonumber(done) or 0) / math.max(tonumber(expected) or 0, 1)
+    if r <= 0.9 then
+        return math.max(r, 0)
+    end
+    return 1 - 0.1 * math.exp(-(r - 0.9) / 0.1)
 end
 
 -- `since_ts` (optional) narrows the search to repositories pushed at or after that time --
@@ -10045,9 +10056,7 @@ function AppStore:fetchAndStore(kind, topics, label, name_queries, since_ts)
     if since_ts then
         since_suffix = string.format(" pushed:>=%s", os.date("!%Y-%m-%d", since_ts))
     end
-    -- The search runs until GitHub stops handing out pages, so the total is not known in
-    -- advance. What the last refresh found is a good enough yardstick: the ecosystem grows
-    -- by a handful of repositories between refreshes, not by a factor.
+    -- What the last refresh stored: the yardstick for accepting a partial search (below).
     local expected = self:getRefreshExpectedCount(kind)
     -- Split the slice handed to us: searching first, writing at the end. Done here rather
     -- than by the caller, so the search cannot fill the whole slice and then jump back
@@ -10055,11 +10064,11 @@ function AppStore:fetchAndStore(kind, topics, label, name_queries, since_ts)
     local outer_base = AppStore._refresh_phase_base or 0
     local outer_span = AppStore._refresh_phase_span or 1
     self:beginRefreshPhase(outer_base, outer_span * (1 - AppStore.STORE_SHARE))
-    local function append(repo)
-        appendUniqueRepo(collected, seen, repo)
-        self:reportRefreshProgress(#collected / expected)
-    end
 
+    -- Every query is searched twice, since GitHub leaves forks out unless asked:
+    -- `include_zero_star_forks` sets the lowest star count the fork search asks for, which
+    -- keeps unwanted 0-star forks off the wire entirely.
+    local base_queries = {}
     if topics then
         local parts = {}
         for _, topic in ipairs(topics) do
@@ -10067,18 +10076,84 @@ function AppStore:fetchAndStore(kind, topics, label, name_queries, since_ts)
                 table.insert(parts, string.format("topic:%s", topic))
             end
         end
-        local base_topic_query = table.concat(parts, " ")
-        if base_topic_query ~= "" then
-            searchAllBranches(base_topic_query .. since_suffix, append)
+        if #parts > 0 then
+            table.insert(base_queries, table.concat(parts, " "))
+        end
+    end
+    for _, base_query in ipairs(name_queries or {}) do
+        if base_query and base_query ~= "" then
+            table.insert(base_queries, base_query)
+        end
+    end
+    local include_zero = AppStoreSettings:readSetting(INCLUDE_ZERO_STAR_FORKS_KEY) == true
+    local branches = {}
+    for _, base_query in ipairs(base_queries) do
+        for _, fork in ipairs({ { suffix = "", min_stars = 0 },
+                { suffix = " fork:only", min_stars = include_zero and 0 or 1 } }) do
+            table.insert(branches, {
+                query = base_query .. since_suffix .. fork.suffix,
+                -- The star floor too: switching 0-star forks on makes it another search.
+                key = base_query .. fork.suffix .. " stars:>=" .. fork.min_stars,
+                min_stars = fork.min_stars,
+            })
         end
     end
 
-    if name_queries then
-        for _, base_query in ipairs(name_queries) do
-            if base_query and base_query ~= "" then
-                searchAllBranches(base_query .. since_suffix, append)
-            end
+    -- The progress bar. It used to be the repositories found so far over the number cached
+    -- by the last refresh, which only works when that number is right. With an empty cache
+    -- (a first refresh: 50 assumed) or one written by an older version that stopped at
+    -- 1000 results a query, the bar filled the search's share early on and then sat still
+    -- at two thirds for the minutes the search still had to run.
+    --
+    -- Each search gets its own stretch of the bar instead, sized by what GitHub counted for
+    -- it last time (an even split when that is not known), and within it the bar follows
+    -- the results handed out -- repeats too, since each page is a request whatever it
+    -- holds -- against what GitHub counts for it this time, on its first page. Those counts
+    -- are kept for the next refresh as soon as they arrive, so a stopped refresh still
+    -- leaves a good yardstick behind. An incremental refresh's searches are a fraction of
+    -- that size and split evenly.
+    local sizes_key = "refresh_branch_sizes_" .. kind
+    local known_sizes = not since_ts and AppStoreSettings:readSetting(sizes_key) or nil
+    if type(known_sizes) ~= "table" then
+        known_sizes = {}
+    end
+    local known_sum, known_count = 0, 0
+    for _, branch in ipairs(branches) do
+        local size = tonumber(known_sizes[branch.key])
+        if size then
+            known_sum, known_count = known_sum + size, known_count + 1
         end
+    end
+    local fallback_weight = known_count > 0 and known_sum / known_count or 1
+    local weight_total = 0
+    for _, branch in ipairs(branches) do
+        -- At least 1: a search GitHub counted empty still costs a request.
+        branch.weight = math.max(tonumber(known_sizes[branch.key]) or fallback_weight, 1)
+        branch.start = weight_total
+        weight_total = weight_total + branch.weight
+    end
+    weight_total = math.max(weight_total, 1)
+    for _, branch in ipairs(branches) do
+        local handed_out, branch_total = 0, nil
+        local function report()
+            local within = branch_total and AppStore.softProgress(handed_out, branch_total) or 0
+            self:reportRefreshProgress((branch.start + branch.weight * within) / weight_total)
+        end
+        searchBranch(branch, function(repo)
+            appendUniqueRepo(collected, seen, repo)
+            handed_out = handed_out + 1
+            report()
+        end, function(total)
+            branch_total = total
+            -- Written at once: a refresh can also end in a thrown error (the rate limit).
+            if not since_ts then
+                known_sizes[branch.key] = total
+                AppStoreSettings:saveSetting(sizes_key, known_sizes)
+                AppStoreSettings:flush()
+            end
+        end)
+        -- The whole stretch, whatever the count said: this search is over.
+        self:reportRefreshProgress((branch.start + branch.weight) / weight_total)
     end
 
     -- A stopped search has whatever it had; writing it would replace a complete cache with a

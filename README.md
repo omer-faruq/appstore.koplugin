@@ -308,6 +308,7 @@ progress dialog, and **Back** stops it.
 | Symptom | Likely Cause | Suggested Fix |
 | --- | --- | --- |
 | Rate limit exceeded | Anonymous GitHub quota exhausted | Configure a PAT and retry after a few minutes |
+| Refresh stands still for up to a minute, "GitHub rate limit reached. Continuing in N s…" | Without a token GitHub allows 10 searches a minute, and a full plugin refresh needs about 25 | Wait it out (it carries on by itself), or configure a classic PAT: 30 a minute, no waits |
 | Missing README | Repo lacks `README.md` or request failed | Confirm file exists upstream, then rerun **View README** while online |
 | Patch not listed | Repository is not named `KOReader.patches` (or similar) and/or the `koreader-user-patch` topic is missing | Ask the maintainer to add the correct topic |
 | Star count / sort order looks stale | Cache has only been refreshed incrementally since the last full refresh | Wait for the next full refresh, or use **Force full refresh** |
