@@ -7889,7 +7889,15 @@ function AppStore:browserRefresh(opts)
     -- stayed closed whenever the network check gave up.
     AppStore.runWhenOnline(function()
         self:resetBrowserScrollState()
-        self:resetFiltersForRefresh()
+        if opts and opts.automatic then
+            -- Nobody pressed Refresh, so the list comes back as the reader left it, filters
+            -- and all; only from its first page, since the pages may no longer line up.
+            self.browser_state.page = 1
+            self.browser_state.scroll_offset = nil
+            self:saveBrowserState()
+        else
+            self:resetFiltersForRefresh()
+        end
         self:closeBrowserMenu()
         UIManager:nextTick(function()
             -- No "caching started" notice: refreshCache puts up a progress dialog straight
@@ -8086,6 +8094,12 @@ function AppStore:showBrowser(kind)
     local refresh_mode = self._browser_refresh_mode_hint or "full"
     self._browser_refresh_mode_hint = nil
     UIManager:setDirty(dialog, refresh_mode)
+    -- A tick later, so the browser is on screen first -- and stays there if no refresh is
+    -- due, or if the one that is never gets to run.
+    local shown_kind = self.browser_state.kind or "plugin"
+    UIManager:nextTick(function()
+        self:maybeAutoRefresh(shown_kind)
+    end)
     end)
 end
 
@@ -8377,6 +8391,17 @@ function AppStore:showAppStoreSettingsDialog()
         },
     })
 
+    table.insert(buttons, {
+        {
+            text = string.format(_("Automatic refresh: %s"), self:getAutoRefreshModeLabel(self:getAutoRefreshMode())),
+            background = Blitbuffer.COLOR_WHITE,
+            callback = function()
+                UIManager:close(dialog)
+                self:showAutoRefreshDialog()
+            end,
+        },
+    })
+
     if current_kind == "plugin" then
         table.insert(buttons, {
             {
@@ -8430,6 +8455,55 @@ function AppStore:showAppStoreSettingsDialog()
         buttons = buttons,
     }
     UIManager:show(dialog)
+end
+
+function AppStore:getAutoRefreshModeLabel(mode)
+    if mode == "weekly" then
+        return _("Weekly")
+    elseif mode == "monthly" then
+        return _("Monthly")
+    end
+    return _("Off")
+end
+
+-- Opened from the AppStore settings dialog, and goes back to it.
+function AppStore:showAutoRefreshDialog()
+    local AutoRefresh = require("appstore_auto_refresh")
+    local current = self:getAutoRefreshMode()
+    local choice_dialog
+    local buttons = {}
+    -- Not `_` for the index: that would shadow gettext inside the loop.
+    for _i, mode in ipairs(AutoRefresh.MODES) do
+        local mark = mode == current and "\xE2\x98\x91" or "\xE2\x98\x90"
+        table.insert(buttons, {
+            {
+                text = string.format("%s  %s", mark, self:getAutoRefreshModeLabel(mode)),
+                background = Blitbuffer.COLOR_WHITE,
+                callback = function()
+                    AppStoreSettings:saveSetting(AutoRefresh.SETTING_KEY, mode)
+                    AppStoreSettings:flush()
+                    UIManager:close(choice_dialog)
+                    self:showAppStoreSettingsDialog()
+                end,
+            },
+        })
+    end
+    table.insert(buttons, {
+        {
+            text = _("Cancel"),
+            background = Blitbuffer.COLOR_WHITE,
+            callback = function()
+                UIManager:close(choice_dialog)
+                self:showAppStoreSettingsDialog()
+            end,
+        },
+    })
+    choice_dialog = ButtonDialog:new{
+        title = _("Refresh a list by itself when it is opened and was last refreshed more than a week or a month ago. It needs Wi-Fi, and can be stopped like any refresh."),
+        title_align = "center",
+        buttons = buttons,
+    }
+    UIManager:show(choice_dialog)
 end
 
 -- Triggered from the AppStore settings dialog. Confirms with the user, then
@@ -10124,6 +10198,53 @@ function AppStore:markRefreshOk(kind, is_full, at)
     AppStoreSettings:flush()
 end
 
+-- See appstore_auto_refresh.lua.
+function AppStore:getAutoRefreshMode()
+    local AutoRefresh = require("appstore_auto_refresh")
+    return AutoRefresh.normalizeMode(AppStoreSettings:readSetting(AutoRefresh.SETTING_KEY))
+end
+
+function AppStore:markRefreshAttempt(kind)
+    local AutoRefresh = require("appstore_auto_refresh")
+    AppStoreSettings:saveSetting(AutoRefresh.ATTEMPT_KEY_PREFIX .. kind, os.time())
+    AppStoreSettings:flush()
+end
+
+-- When `kind` was last refreshed successfully, nil if never. A cache written before the
+-- success stamps existed has none, so its rows' own date stands in for them: otherwise
+-- switching automatic refresh on would refresh a list that was fetched yesterday.
+function AppStore:getLastSuccessfulRefreshAt(kind)
+    return self:getLastRefreshOkAt(kind) or self:getLastFullRefreshOkAt(kind)
+        or Cache.getLastFetched(kind)
+end
+
+-- Asked each time the browser has been shown. Refreshes the tab on view when the reader
+-- switched automatic refresh on and the tab's list is old enough.
+function AppStore:maybeAutoRefresh(kind)
+    if self.is_refreshing or not self.browser_menu then
+        return
+    end
+    self:ensureBrowserState()
+    -- The tab was switched (or the browser rebuilt for the other one) since this was asked.
+    if (self.browser_state.kind or "plugin") ~= kind then
+        return
+    end
+    local mode = self:getAutoRefreshMode()
+    if mode == "off" then
+        return
+    end
+    local AutoRefresh = require("appstore_auto_refresh")
+    local last_attempt = AppStoreSettings:readSetting(AutoRefresh.ATTEMPT_KEY_PREFIX .. kind)
+    if not AutoRefresh.isDue(mode, self:getLastSuccessfulRefreshAt(kind), last_attempt) then
+        return
+    end
+    -- Stamped here as well as in refreshCache: with Wi-Fi off, KOReader asks before the
+    -- refresh runs, and a reader who says no must not be asked again at every page flip.
+    self:markRefreshAttempt(kind)
+    logger.info("appstore: automatic", mode, "refresh of", kind)
+    self:browserRefresh({ automatic = true })
+end
+
 -- True when `kind` either has never had a successful full refresh, or its last one is older
 -- than the configured interval. `force_full` (the "force full refresh" action) bypasses this
 -- entirely and never needs to call it.
@@ -10193,6 +10314,8 @@ function AppStore:refreshCache(kind, opts)
     end
     local refresh_patches = kind == "patch"
     local refresh_plugins = not refresh_patches
+    -- Whatever comes of it: see appstore_auto_refresh.lua.
+    self:markRefreshAttempt(kind)
 
     local force_full = opts and opts.force_full == true
     local is_full = force_full or self:isFullRefreshDue(kind)

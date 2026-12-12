@@ -1,4 +1,4 @@
--- 396 unique strings
+-- 401 unique strings
 return {
     ["This will take effect on next restart."] = "This will take effect on next restart.",
     ["Restart now"] = "Restart now",
@@ -336,10 +336,15 @@ Changes will take effect after restart.",
     ["Incremental lookback: %d days"] = "Incremental lookback: %d days",
     ["Incremental lookback (days)"] = "Incremental lookback (days)",
     ["A safety margin subtracted from the last successful check's time, so an update landing right at that moment is never skipped."] = "A safety margin subtracted from the last successful check's time, so an update landing right at that moment is never skipped.",
+    ["Automatic refresh: %s"] = "Automatic refresh: %s",
     ["Install plugin from URL"] = "Install plugin from URL",
     ["Install patch from URL"] = "Install patch from URL",
     ["Clear cached README files"] = "Clear cached README files",
     ["AppStore settings"] = "AppStore settings",
+    ["Weekly"] = "Weekly",
+    ["Monthly"] = "Monthly",
+    ["Off"] = "Off",
+    ["Refresh a list by itself when it is opened and was last refreshed more than a week or a month ago. It needs Wi-Fi, and can be stopped like any refresh."] = "Refresh a list by itself when it is opened and was last refreshed more than a week or a month ago. It needs Wi-Fi, and can be stopped like any refresh.",
     ["Delete all cached README files? They will be re-downloaded on demand."] = "Delete all cached README files? They will be re-downloaded on demand.",
     ["No cached README files to delete."] = "No cached README files to delete.",
     ["Deleted %d cached README file(s)."] = "Deleted %d cached README file(s).",

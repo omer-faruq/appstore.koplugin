@@ -122,7 +122,8 @@ The UI is built around four dedicated dialogs.
 
 - Repository metadata is stored in SQLite under `data/cache/appstore.db` (automatically created).
 - The browser always reads from the cache first, keeping scrolling smooth even when the network is slow.
-- When cached data is older than 7 days, the banner reminds you to trigger **Refresh cache**.
+- When cached data is older than 7 days, the banner reminds you to trigger **Refresh cache**,
+  or the browser refreshes it for you if **Automatic refresh** is on (see [Automatic refresh](#automatic-refresh)).
 - README files, download archives, and installed SHAs are cached so subsequent operations reuse existing data whenever possible.
 
 ## Managing Installed Plugins and Patches
@@ -283,6 +284,25 @@ configured interval, not permanent.
 3. **Full refresh every: N days** and **Incremental lookback: N days** each open a
    numeric spinner; **Force full refresh** runs one immediately.
 
+## Automatic refresh
+
+**Automatic refresh** (gear icon ⚙️) can be **Off** (the default), **Weekly** or
+**Monthly**. When it is on and you open the Plugins or Patches tab, the browser checks
+when that tab's list was last refreshed successfully; if that was more than 7 (weekly)
+or 30 (monthly) days ago, it starts a refresh on its own, exactly as if you had pressed
+**Refresh cache**. It is full or incremental by the same rules as above, shows the same
+progress dialog, and **Back** stops it.
+
+- Each tab is checked on its own, when it is opened. Nothing runs in the background
+  while the App Store is closed.
+- The refresh needs a network. With Wi-Fi off, KOReader turns it on or asks first,
+  depending on its own Wi-Fi settings.
+- Unlike a manual refresh, an automatic one keeps your search and filters.
+- After any refresh attempt, manual or automatic — whether it was stopped, failed,
+  or Wi-Fi was declined — no automatic refresh starts for that tab for 24 hours.
+- If the device clock is more than a day behind GitHub's, the list's age cannot be told,
+  and no automatic refresh starts; **Refresh cache** still works.
+
 ## Troubleshooting
 
 | Symptom | Likely Cause | Suggested Fix |
@@ -347,11 +367,13 @@ can be chained. Run them from an extracted KOReader directory:
 ```
 ./luajit plugins/appstore.koplugin/tests/appstore_plugin_paths_test.lua
 ./luajit plugins/appstore.koplugin/tests/appstore_mirror_test.lua
+./luajit plugins/appstore.koplugin/tests/appstore_auto_refresh_test.lua
 ```
 
 The plugin_paths one needs KOReader's own LuaJIT (it loads `datastorage` and `lfs`).
 The mirror one stubs its KOReader dependencies and runs under any LuaJIT, as long as
 the working directory is a KOReader tree so that `common/socket/url.lua` is reachable.
+The auto_refresh one has no dependencies and runs under any Lua 5.1+ or LuaJIT.
 
 ## Credits
 
