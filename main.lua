@@ -100,6 +100,7 @@ local REFRESH_SCHEDULE = {
 
 local PluginPaths = require("appstore_plugin_paths")
 local InstallHelpers = require("appstore_install_helpers")
+local AppStoreVersion = require("appstore_version")
 local PATCHES_ROOT = DataStorage:getDataDir() .. "/patches"
 
 local AppStore = WidgetContainer:extend{
@@ -978,97 +979,6 @@ local function isPreReleaseTag(tag_name)
     return false
 end
 
-local function isDateBasedVersion(version_str)
-    if not version_str then
-        return false
-    end
-    
-    local year, month, day = version_str:match("^(%d%d%d%d)%.(%d+)%.(%d+)$")
-    if year then
-        local y = tonumber(year)
-        local m = tonumber(month)
-        local d = tonumber(day)
-        
-        if y >= 2000 and y <= 2100 and m >= 1 and m <= 12 and d >= 1 and d <= 31 then
-            return true
-        end
-    end
-    
-    return false
-end
-
-local function parseVersionFromTag(tag_name)
-    if not tag_name then
-        return nil
-    end
-    
-    local cleaned = tag_name:gsub("^[vV]", "")
-    cleaned = cleaned:gsub("^release%-?", "")
-    cleaned = cleaned:gsub("^version%-?", "")
-    cleaned = cleaned:gsub("^plugin%-?", "")
-    
-    local patterns = {
-        "^(%d+%.%d+%.%d+)",
-        "^(%d+%.%d+)",
-        "^(%d+)",
-    }
-    
-    for _, pattern in ipairs(patterns) do
-        local version = cleaned:match(pattern)
-        if version then
-            if isDateBasedVersion(version) then
-                return nil
-            end
-            return version
-        end
-    end
-    
-    return nil
-end
-
-local function isVersionNewer(v1_str, v2_str)
-    if not v1_str or not v2_str then
-        return false
-    end
-    -- Strip a leading "v"/"V" so a _meta.lua version like "v1.4.2" compares
-    -- equal to a release tag parsed to "1.4.2" (parseVersionFromTag already
-    -- strips it on the tag side). Otherwise normalizeVersion turns the "v1"
-    -- segment into 0 and the local version always looks older.
-    v1_str = tostring(v1_str):gsub("^[vV]", "")
-    v2_str = tostring(v2_str):gsub("^[vV]", "")
-    if v1_str == v2_str then
-        return false
-    end
-
-    local function normalizeVersion(v_str)
-        local parts = {}
-        for part in tostring(v_str):gmatch("([^.-]+)") do
-            local num = tonumber(part)
-            if num then
-                table.insert(parts, num)
-            else
-                table.insert(parts, 0)
-            end
-        end
-        return parts
-    end
-
-    local v1 = normalizeVersion(v1_str)
-    local v2 = normalizeVersion(v2_str)
-    local max_len = math.max(#v1, #v2)
-    for i = 1, max_len do
-        local a = v1[i] or 0
-        local b = v2[i] or 0
-        if a > b then
-            return true
-        end
-        if a < b then
-            return false
-        end
-    end
-    return false
-end
-
 local function normalizeDescription(value)
     if type(value) ~= "string" then
         return ""
@@ -1362,11 +1272,11 @@ function AppStore:collectUpdateSummary()
             local release_ts = remote.release_published_at or 0
             
             if release_tag then
-                local release_version = parseVersionFromTag(release_tag)
+                local release_version = AppStoreVersion.parseFromTag(release_tag)
                 
                 if release_version then
                     if local_version then
-                        has_update = isVersionNewer(release_version, local_version)
+                        has_update = AppStoreVersion.isNewer(release_version, local_version)
                     else
                         has_update = release_ts > local_latest_ts
                     end
@@ -1391,7 +1301,7 @@ function AppStore:collectUpdateSummary()
                 if remote_repo_ts > local_latest_ts then
                     has_update = true
                 elseif remote_version and local_version then
-                    has_update = isVersionNewer(remote_version, local_version)
+                    has_update = AppStoreVersion.isNewer(remote_version, local_version)
                 end
             end
         end
@@ -1449,7 +1359,7 @@ function AppStore:buildUpdateItems(summary)
             
             if remote then
                 if remote.release_tag_name then
-                    local release_version = parseVersionFromTag(remote.release_tag_name)
+                    local release_version = AppStoreVersion.parseFromTag(remote.release_tag_name)
                     if release_version then
                         remote_version_str = release_version
                     else
@@ -1458,7 +1368,7 @@ function AppStore:buildUpdateItems(summary)
                     
                     if item.has_update then
                         if release_version and plugin.version then
-                            if isVersionNewer(release_version, plugin.version) then
+                            if AppStoreVersion.isNewer(release_version, plugin.version) then
                                 update_reason = nil
                             else
                                 update_reason = _("release is newer by date")
@@ -1479,7 +1389,7 @@ function AppStore:buildUpdateItems(summary)
                         if remote_repo_ts > local_latest_ts then
                             update_reason = _("remote is newer by date")
                         elseif plugin.version and remote.remote_version then
-                            if isVersionNewer(remote.remote_version, plugin.version) then
+                            if AppStoreVersion.isNewer(remote.remote_version, plugin.version) then
                                 update_reason = nil
                             else
                                 update_reason = _("remote is newer by date")
@@ -2668,7 +2578,7 @@ function AppStore:fetchRemoteVersionForRecord(record)
     local latest_release, release_err = findLatestStableRelease(owner, repo_name)
     
     if latest_release and latest_release.tag_name then
-        local release_version = parseVersionFromTag(latest_release.tag_name)
+        local release_version = AppStoreVersion.parseFromTag(latest_release.tag_name)
         local release_ts = parseGitHubTimestamp(latest_release.published_at)
         
         self:ensureUpdatesState()
@@ -3832,7 +3742,7 @@ function AppStore:_checkSinglePluginInternal(record)
     if err then
         message = string.format(_("Failed to check %s: %s"), display_name, err)
     elseif remote_version and installed_version then
-        if isVersionNewer(remote_version, installed_version) then
+        if AppStoreVersion.isNewer(remote_version, installed_version) then
             message = string.format(_("Update available for %s: remote %s, installed %s."), display_name, remote_version, installed_version)
         else
             message = string.format(_("%s is up to date (version %s)."), display_name, installed_version)
@@ -4502,49 +4412,6 @@ local function firstNonEmpty(...)
             end
         end
     end
-end
-
-local function isVersionNewer(v1_str, v2_str)
-    if not v1_str or not v2_str then
-        return false
-    end
-    -- Strip a leading "v"/"V" so a _meta.lua version like "v1.4.2" compares
-    -- equal to a release tag parsed to "1.4.2" (parseVersionFromTag already
-    -- strips it on the tag side). Otherwise normalizeVersion turns the "v1"
-    -- segment into 0 and the local version always looks older.
-    v1_str = tostring(v1_str):gsub("^[vV]", "")
-    v2_str = tostring(v2_str):gsub("^[vV]", "")
-    if v1_str == v2_str then
-        return false
-    end
-
-    local function normalizeVersion(v_str)
-        local parts = {}
-        for part in tostring(v_str):gmatch("([^.-]+)") do
-            local num = tonumber(part)
-            if num then
-                table.insert(parts, num)
-            else
-                table.insert(parts, 0)
-            end
-        end
-        return parts
-    end
-
-    local v1 = normalizeVersion(v1_str)
-    local v2 = normalizeVersion(v2_str)
-    local max_len = math.max(#v1, #v2)
-    for i = 1, max_len do
-        local a = v1[i] or 0
-        local b = v2[i] or 0
-        if a > b then
-            return true
-        end
-        if a < b then
-            return false
-        end
-    end
-    return false
 end
 
 local function normalizeDescription(value)
@@ -5593,8 +5460,8 @@ function AppStore:showFullChangelog(owner, repo_desc, installed_version, target_
 
                 -- Fallback stop: version-string comparison when no installed_tag.
                 if not installed_tag then
-                    local rel_version = parseVersionFromTag(rel_tag)
-                    if rel_version and not isVersionNewer(rel_version, installed_version) then
+                    local rel_version = AppStoreVersion.parseFromTag(rel_tag)
+                    if rel_version and not AppStoreVersion.isNewer(rel_version, installed_version) then
                         base_tag = rel_tag
                         break
                     end
@@ -5932,8 +5799,8 @@ function AppStore:promptPluginInstallOptions(repo, release_override)
                 end
             end
 
-            local release_ver = release and parseVersionFromTag(release.tag_name)
-            if installed_ver and release_ver and isVersionNewer(release_ver, installed_ver) then
+            local release_ver = release and AppStoreVersion.parseFromTag(release.tag_name)
+            if installed_ver and release_ver and AppStoreVersion.isNewer(release_ver, installed_ver) then
                 table.insert(buttons, {
                     text = _("Full changelog"),
                     callback = function()
@@ -5965,8 +5832,8 @@ function AppStore:promptPluginInstallOptions(repo, release_override)
                 end
             end
             
-            local release_ver = parseVersionFromTag(release.tag_name)
-            local is_update = installed_ver and release_ver and isVersionNewer(release_ver, installed_ver)
+            local release_ver = AppStoreVersion.parseFromTag(release.tag_name)
+            local is_update = installed_ver and release_ver and AppStoreVersion.isNewer(release_ver, installed_ver)
             local is_ignored = isReleaseIgnored(owner, repo.name, release.tag_name)
 
             if is_update and not is_ignored then
