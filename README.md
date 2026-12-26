@@ -82,29 +82,38 @@ The plugin automatically includes the token in GitHub API requests, raising your
 
 ## Navigating the Four AppStore Sections
 
-The UI is built around four dedicated dialogs.
+The UI is built around four dedicated dialogs. All four show the same bar at the top:
+
+```
+[ Browse | Installed ]   [ Plugins | Patches ]   [ Refresh ]
+```
+
+The current choice of each pair is filled in, and **Refresh** refreshes what the page shows:
+the repository cache on the Browse pages, the update checks on the Installed pages.
 
 1. ### Plugins Browser (`App Store · Plugins`)
    - Lists repositories tagged as KOReader plugins.
    - Actions per entry: **Install / Update / Remove**, **View README**, open detail dialogs with description, stars, last updated timestamp, and repo owner.
-   - Toolbar actions: switch to patches tab, refresh cache, adjust filters (`search text`, `owner`, `minimum stars`), change sorting (stars desc/asc, updated, name), and jump into the installed plugins page.
+   - List controls: adjust filters (`search text`, `owner`, `minimum stars`) and change sorting (stars desc/asc, updated, name).
    - **Gear icon (⚙️)**: Access settings including **Install plugin from URL** to manually install plugins by entering GitHub owner/repo.
 
 2. ### Patches Browser (`App Store · Patches`)
    - Lists repositories tagged as KOReader user patches and enumerates files matching `^[number]-*.lua`.
    - Actions per patch: **Install patch**, retry downloads, or open the repo README for full instructions.
-   - Toolbar actions: mirror the plugin tab plus shortcuts to the installed patches page and a "matching patch" banner when reconciling installed files with remote entries.
+   - List controls: mirror the plugin tab, plus a "matching patch" banner when reconciling installed files with remote entries.
    - **Gear icon (⚙️)**: Access settings including **Install patch from URL** to manually install patches by entering GitHub owner/repo.
 
 3. ### Installed Plugins (`Check plugin updates`)
    - Summarizes every installed plugin, both linked (matched with a repository) and unlinked.
-   - Actions: **Check all updates**, toggle between "Only outdated" and "Show all plugins," and jump straight back to the Plugins browser.
-   - Each row shows the local version, cached remote version/SHA (for linked plugins), last checked timestamp, and provides **Update** or **Reinstall** buttons when differences are detected.
+   - **Refresh** in the top bar checks all linked plugins for updates.
+   - **Filter**: **All plugins**, **Needs update** or **Linked only**. **Hide disabled** combines with any of them and is remembered across restarts.
+   - Each row shows the name (with the repository's stars when linked), the local and remote versions with the update status, and a one-line description. Tap a row for the details and the **Update** or **Reinstall** buttons.
    - Per-plugin actions: **Disable/Enable**, **Delete**, **Match from List** or **Match with URL** (for unlinked plugins), **Unlink the repo** (for linked plugins).
 
 4. ### Installed Patches (`Check patch updates`)
    - Works just like the installed plugins page but focuses on numbered patch files under `data/patches`.
-   - Actions: **Check all updates**, toggle between "Only outdated" and "Show all patches," and jump straight back to the Patches browser.
+   - **Refresh** in the top bar checks all linked patches for updates.
+   - **Filter**: **All patches**, **Needs update** or **Linked only**. **Hide disabled** combines with any of them and is remembered across restarts.
    - Each row shows the patch filename, cached remote version/SHA (for linked patches), last checked timestamp, and provides **Update** or **Reinstall** buttons when differences are detected.
    - Per-patch actions: **Disable/Enable** (renames with `.disabled` suffix), **Delete**, **Match from List** or **Match with URL** (for unlinked patches), **Unlink the repo** (for linked patches).
 
@@ -309,6 +318,7 @@ progress dialog, and **Back** stops it.
 | --- | --- | --- |
 | Rate limit exceeded | Anonymous GitHub quota exhausted | Configure a PAT and retry after a few minutes |
 | Refresh stands still for up to a minute, "GitHub rate limit reached. Continuing in N s…" | Without a token GitHub allows 10 searches a minute, and a full plugin refresh needs about 25 | Wait it out (it carries on by itself), or configure a classic PAT: 30 a minute, no waits |
+| "Could not connect to the download server" | The connection failed or stalled, also on the automatic second try | Check Wi-Fi, then tap **Try again** |
 | Missing README | Repo lacks `README.md` or request failed | Confirm file exists upstream, then rerun **View README** while online |
 | Patch not listed | Repository is not named `KOReader.patches` (or similar) and/or the `koreader-user-patch` topic is missing | Ask the maintainer to add the correct topic |
 | Star count / sort order looks stale | Cache has only been refreshed incrementally since the last full refresh | Wait for the next full refresh, or use **Force full refresh** |
@@ -369,6 +379,10 @@ can be chained. Run them from an extracted KOReader directory:
 ./luajit plugins/appstore.koplugin/tests/appstore_plugin_paths_test.lua
 ./luajit plugins/appstore.koplugin/tests/appstore_mirror_test.lua
 ./luajit plugins/appstore.koplugin/tests/appstore_auto_refresh_test.lua
+./luajit plugins/appstore.koplugin/tests/appstore_version_test.lua
+./luajit plugins/appstore.koplugin/tests/appstore_net_test.lua
+./luajit plugins/appstore.koplugin/tests/appstore_installed_rows_test.lua
+./luajit plugins/appstore.koplugin/tests/appstore_nav_test.lua
 ```
 
 The plugin_paths one needs KOReader's own LuaJIT (it loads `datastorage` and `lfs`).
