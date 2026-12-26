@@ -73,6 +73,11 @@ function AppStoreProgress:init()
         width = width,
         align = "left",
         title = self.title or "",
+        -- Smaller rather than cut short. By default TitleBar truncates a title that does
+        -- not fit, and on a 6" screen that cut "GitHub rate limit reached. Continuing in
+        -- 45 s…" before its number: a bar standing still for a minute, with nothing to
+        -- say why or for how long. setTitle rebuilds the bar to refit each new title.
+        title_shrink_font_to_fit = true,
         with_bottom_line = true,
         -- Only where it can be pressed. On a keyboard-only device the cross is unreachable
         -- decoration, and Back does the job.
