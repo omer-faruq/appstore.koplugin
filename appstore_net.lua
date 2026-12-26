@@ -52,4 +52,52 @@ function Net.requestToFile(request, file, block_timeout, total_timeout)
     end, block_timeout, total_timeout)
 end
 
+-- Short codes: LuaSocket's and LuaSec's timeout and close codes, socketutil's sink timeout,
+-- and the "network error" that downloadToFile falls back to when no headers came back.
+-- They count only as the whole reason, or as what follows the last ": " (a thrown error has
+-- its source location in front): as substrings they also turn up in file paths and in
+-- unrelated errors such as "attempt to use a closed file".
+local CONNECT_CODES = {
+    ["timeout"] = true,
+    ["sink timeout"] = true,
+    ["wantread"] = true,
+    ["wantwrite"] = true,
+    ["closed"] = true,
+    ["network error"] = true,
+}
+
+-- The OS's and the resolver's wording, found anywhere in the lower-cased reason.
+local CONNECT_PHRASES = {
+    "timed out",
+    "in progress",
+    "connection reset",
+    "connection refused",
+    "connection abort",
+    "network is unreachable",
+    "no route to host",
+    "host not found",
+    "name resolution",
+    "not known",
+}
+
+--- True when `reason` says the connection failed or stalled, so the same request may well
+--- work a moment later; false when the server answered (a status line or bare code) or the
+--- problem is local.
+function Net.isConnectFailure(reason)
+    if type(reason) ~= "string" or reason:match("^HTTP/") then
+        return false
+    end
+    local lower = reason:lower()
+    local last = lower:match(".*:%s*(.-)%s*$") or lower
+    if CONNECT_CODES[lower] or CONNECT_CODES[last] then
+        return true
+    end
+    for _i, phrase in ipairs(CONNECT_PHRASES) do
+        if lower:find(phrase, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 return Net
