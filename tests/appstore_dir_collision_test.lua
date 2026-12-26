@@ -95,6 +95,59 @@ do
         H.decideCollision(resolved, dirname, "coverbrowser"), nil)
 end
 
+-- extractMainPluginName: fallback for plugins that omit deprecated `name` in _meta.lua.
+check("extractMainPluginName: nil input -> nil",
+    H.extractMainPluginName(nil), nil)
+check("extractMainPluginName: empty input -> nil",
+    H.extractMainPluginName(""), nil)
+check("extractMainPluginName: WidgetContainer:extend({...}) with parens",
+    H.extractMainPluginName([[
+local FloatingDictionary = WidgetContainer:extend({
+	-- name = "commented_out",
+	fullname = "Wrong Field",
+	filename = "also_wrong",
+	name = "floatingdictionary",
+	is_doc_only = false,
+})
+]]), "floatingdictionary")
+check("extractMainPluginName: WidgetContainer:extend{...} without parens",
+    H.extractMainPluginName([[
+local AppStore = WidgetContainer:extend{
+    name = "appstore",
+    is_doc_only = false,
+}
+]]), "appstore")
+check("extractMainPluginName: single-line extend with single quotes",
+    H.extractMainPluginName("local P = WidgetContainer:extend{ name = 'singlequoted' }"),
+    "singlequoted")
+check("extractMainPluginName: prefers WidgetContainer:extend over helper extend",
+    H.extractMainPluginName([[
+local SubWidget = InputContainer:extend{ name = "subwidget" }
+local MyPlugin = WidgetContainer:extend{ name = "myplugin" }
+]]), "myplugin")
+check("extractMainPluginName: falls back to other :extend",
+    H.extractMainPluginName("local P = InputContainer:extend{ name = \"fallback\" }"),
+    "fallback")
+check("extractMainPluginName: preserves double dash inside name",
+    H.extractMainPluginName("local P = WidgetContainer:extend{ name = \"foo--bar\" }"),
+    "foo--bar")
+check("extractMainPluginName: no extend block -> nil",
+    H.extractMainPluginName("local name = \"not_a_plugin\""), nil)
+
+-- End-to-end collision check when _meta.lua omits `name` (FloatDict v6.4.0 case):
+-- existing install has name = "floatingdictionary" in old _meta.lua; new
+-- archive declares name = "floatingdictionary" only in main.lua.
+do
+    local main_name = H.extractMainPluginName(
+        "local FD = WidgetContainer:extend({\n\tname = \"floatingdictionary\",\n})"
+    )
+    check("FloatDict v6.4.0 upgrade with main.lua fallback -> nil",
+        H.decideCollision("floatingdictionary", "FloatDict.koplugin", main_name), nil)
+    local other_name = H.extractMainPluginName("local Other = WidgetContainer:extend({ name = \"otherplugin\" })")
+    check("different plugin identified via main.lua -> occupied_by_other",
+        H.decideCollision("floatingdictionary", "FloatDict.koplugin", other_name), "occupied_by_other")
+end
+
 if failures == 0 then
     print("ALL TESTS PASSED")
     os.exit(0)

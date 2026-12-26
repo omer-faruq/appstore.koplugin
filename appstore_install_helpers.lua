@@ -53,4 +53,29 @@ function AppStoreInstallHelpers.decideCollision(existing_name, dirname, plugin_n
     return nil
 end
 
+local function findNameInExtendBlocks(source, pattern)
+    for block in source:gmatch(pattern) do
+        for line in block:gmatch("[^\r\n]+") do
+            if not line:match("^%s*%-%-") then
+                local name = line:match('%f[%w_]name%s*=%s*["\']([^"\']+)["\']')
+                if name and name ~= "" then
+                    return name
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Extract the plugin `name` field declared in main.lua (for example inside
+-- `WidgetContainer:extend{ name = "myplugin" }`). Used as a fallback when
+-- `_meta.lua` omits the deprecated `name` field.
+function AppStoreInstallHelpers.extractMainPluginName(source)
+    if type(source) ~= "string" or source == "" then
+        return nil
+    end
+    return findNameInExtendBlocks(source, "WidgetContainer:extend%s*%(?%s*(%b{})")
+        or findNameInExtendBlocks(source, ":extend%s*%(?%s*(%b{})")
+end
+
 return AppStoreInstallHelpers

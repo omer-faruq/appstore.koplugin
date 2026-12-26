@@ -9088,6 +9088,20 @@ downloadToFile = function(url, local_path)
     return true
 end
 
+local function readMainPluginName(reader, plugin_root)
+    if not reader or type(reader.extractToMemory) ~= "function" then
+        return nil
+    end
+    local main_path = (plugin_root and plugin_root ~= "")
+        and (plugin_root .. "/main.lua")
+        or "main.lua"
+    local ok, main_source = pcall(reader.extractToMemory, reader, main_path)
+    if not ok or type(main_source) ~= "string" then
+        return nil
+    end
+    return InstallHelpers.extractMainPluginName(main_source)
+end
+
 local function detectPluginFromArchive(reader, repo)
     local plugin_root
     local plugin_dirname
@@ -9122,6 +9136,9 @@ local function detectPluginFromArchive(reader, repo)
     if meta_source and type(meta_source) == "string" then
         plugin_name = meta_source:match('name%s*=%s*["\']([^"\']+)["\']')
         plugin_version = meta_source:match('version%s*=%s*["\']([^"\']+)["\']')
+    end
+    if not plugin_name or plugin_name == "" then
+        plugin_name = readMainPluginName(reader, plugin_root)
     end
 
     if not plugin_dirname then
@@ -9209,6 +9226,9 @@ detectPluginFromArchiveWithFallback = function(reader, repo, release, asset)
     if meta_source and type(meta_source) == "string" then
         plugin_name = meta_source:match('name%s*=%s*["\']([^"\']+)["\']')
         plugin_version = meta_source:match('version%s*=%s*["\']([^"\']+)["\']')
+    end
+    if not plugin_name or plugin_name == "" then
+        plugin_name = readMainPluginName(reader, root_candidate)
     end
     if (not plugin_name or plugin_name == "") and plugin_dirname then
         plugin_name = plugin_dirname:gsub("%.koplugin$", "")
