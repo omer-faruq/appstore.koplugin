@@ -24,7 +24,7 @@ end
 -- Decide whether extracting a plugin named `plugin_name` into directory
 -- `dirname` would clobber an already-installed, different plugin.
 --
--- `existing_name` is the `name` read from the target directory's _meta.lua
+-- `existing_name` is the installed plugin's name, see resolveInstalledName
 -- (nil/"" if there is no _meta.lua, or if it exists but could not be read).
 --
 -- Returns nil when the extraction is safe, or one of:
@@ -76,6 +76,16 @@ function AppStoreInstallHelpers.extractMainPluginName(source)
     end
     return findNameInExtendBlocks(source, "WidgetContainer:extend%s*%(?%s*(%b{})")
         or findNameInExtendBlocks(source, ":extend%s*%(?%s*(%b{})")
+end
+
+-- The name of an installed plugin: `name` from its _meta.lua, else the one in its
+-- main.lua, else its directory name.
+function AppStoreInstallHelpers.resolveInstalledName(meta_name, main_source, dirname)
+    if meta_name and meta_name ~= "" then
+        return meta_name
+    end
+    return AppStoreInstallHelpers.extractMainPluginName(main_source)
+        or (dirname:gsub("%.koplugin$", ""))
 end
 
 return AppStoreInstallHelpers

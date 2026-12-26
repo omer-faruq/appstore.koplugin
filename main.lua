@@ -4143,6 +4143,21 @@ function AppStore:validatedPendingUpdateContext(repo, owner_override)
     return nil
 end
 
+-- The name of an installed plugin, found the way detectPluginFromArchive finds the
+-- incoming one's. The two are compared, so they must come from the same places: with
+-- `name` only in main.lua, a directory name here would look like a different plugin.
+function AppStore.getInstalledPluginName(root, dirname, meta)
+    local main_source
+    if not meta.name or meta.name == "" then
+        local file = io.open(root .. "/" .. dirname .. "/main.lua", "rb")
+        if file then
+            main_source = file:read("*a")
+            file:close()
+        end
+    end
+    return InstallHelpers.resolveInstalledName(meta.name, main_source, dirname)
+end
+
 -- Resolve the installation directory for an update.
 --
 -- The recorded directory (from the install record / update context) and the
@@ -4179,7 +4194,8 @@ function AppStore:resolveUpdateDirname(info, update_ctx_plugin)
     -- plugins root), not an unrelated default.
     local plugins_root = update_ctx_plugin.root or PluginPaths.getDefaultPluginsRoot()
     local recorded_meta = loadPluginMeta(plugins_root, recorded)
-    local recorded_name = recorded_meta and getPluginDisplayName(recorded_meta, recorded)
+    local recorded_name = recorded_meta
+        and AppStore.getInstalledPluginName(plugins_root, recorded, recorded_meta)
     local archive_name = info.plugin_name
         or (info.plugin_dirname or ""):gsub("%.koplugin$", "")
     if recorded_name
@@ -9134,7 +9150,7 @@ local function detectPluginFromArchive(reader, repo)
     local plugin_name
     local plugin_version
     if meta_source and type(meta_source) == "string" then
-        plugin_name = meta_source:match('name%s*=%s*["\']([^"\']+)["\']')
+        plugin_name = meta_source:match('%f[%w_]name%s*=%s*["\']([^"\']+)["\']')
         plugin_version = meta_source:match('version%s*=%s*["\']([^"\']+)["\']')
     end
     if not plugin_name or plugin_name == "" then
@@ -9224,7 +9240,7 @@ detectPluginFromArchiveWithFallback = function(reader, repo, release, asset)
     local plugin_name
     local plugin_version
     if meta_source and type(meta_source) == "string" then
-        plugin_name = meta_source:match('name%s*=%s*["\']([^"\']+)["\']')
+        plugin_name = meta_source:match('%f[%w_]name%s*=%s*["\']([^"\']+)["\']')
         plugin_version = meta_source:match('version%s*=%s*["\']([^"\']+)["\']')
     end
     if not plugin_name or plugin_name == "" then
@@ -9273,12 +9289,13 @@ extractPluginToUserDir = function(reader, info, dest_root)
     -- directory name) silently clobbering an unrelated plugin. The decision
     -- logic lives in appstore_install_helpers so it can be unit-tested.
     local existing_meta = loadPluginMeta(dest_root, info.plugin_dirname)
-    -- Resolve the existing plugin's display name the same way the rest of the
-    -- file does. `name` is optional in KOReader `_meta.lua` (many stock plugins
-    -- set only `fullname`), so a missing `name` field must NOT be treated as an
-    -- unreadable file. `unreadable_meta` stays reserved for a `_meta.lua` that
+    -- Resolve the existing plugin's name the same way the archive's is resolved
+    -- (_meta.lua, then main.lua, then the directory). `name` is optional in
+    -- KOReader `_meta.lua` (many stock plugins set only `fullname`), so a
+    -- missing `name` field must NOT be treated as an unreadable file. `unreadable_meta` stays reserved for a `_meta.lua` that
     -- genuinely failed to parse.
-    local existing_name = existing_meta and getPluginDisplayName(existing_meta, info.plugin_dirname)
+    local existing_name = existing_meta
+        and AppStore.getInstalledPluginName(dest_root, info.plugin_dirname, existing_meta)
     local collision_reason
     if existing_meta then
         collision_reason = InstallHelpers.decideCollision(existing_name, info.plugin_dirname, info.plugin_name)

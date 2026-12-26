@@ -148,6 +148,22 @@ do
         H.decideCollision("floatingdictionary", "FloatDict.koplugin", other_name), "occupied_by_other")
 end
 
+-- The update after that one: the installed _meta.lua has no `name` any more either, so
+-- the installed name has to come from main.lua too, not from the directory.
+do
+    local source = 'local FD = WidgetContainer:extend({ name = "floatingdictionary" })'
+    local installed = H.resolveInstalledName(nil, source, "FloatDict.koplugin")
+    check("installed name falls back to main.lua", installed, "floatingdictionary")
+    check("second update without _meta.lua name -> nil",
+        H.decideCollision(installed, "FloatDict.koplugin", H.extractMainPluginName(source)), nil)
+    check("different plugin over a nameless install -> occupied_by_other",
+        H.decideCollision(installed, "FloatDict.koplugin", "otherplugin"), "occupied_by_other")
+    check("installed name prefers _meta.lua",
+        H.resolveInstalledName("metaname", source, "FloatDict.koplugin"), "metaname")
+    check("installed name without main.lua -> directory",
+        H.resolveInstalledName(nil, nil, "FloatDict.koplugin"), "FloatDict")
+end
+
 if failures == 0 then
     print("ALL TESTS PASSED")
     os.exit(0)
